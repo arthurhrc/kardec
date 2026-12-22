@@ -2,10 +2,11 @@
 //
 //   - SetBackgroundImage for a letterhead-style decorative band on
 //     every page.
+//
 //   - FirstPageHeader / EvenPageHeader for asymmetric verso/recto
 //     running heads (chapter title left, document title right).
 //
-//	go run ./examples/bookstyle
+//     go run ./examples/bookstyle
 //
 // Produces bookstyle.pdf with 5 pages exercising all the variants.
 package main

@@ -10,7 +10,7 @@ on:
 # tracked in CHANGELOG; the gate stays at the floor so a regression
 # is what trips it, not "didn't improve". Tighten in increments.
 env:
-  COVERAGE_FLOOR: '60'
+  COVERAGE_FLOOR: '80'
 
 jobs:
   test:
@@ -47,7 +47,11 @@ jobs:
         run: go vet ./...
 
       - name: go test
-        run: go test -race -coverprofile=coverage.out ./...
+        # Count library code only, credited to whichever package's
+        # tests exercise it: most of internal/ is covered from render.
+        run: |
+          pkgs=$(go list ./... | grep -v -e /examples/ -e /cmd/ | paste -sd, -)
+          go test -race -coverpkg="$pkgs" -coverprofile=coverage.out ./...
 
       - name: reproducibility check (render twice + sha256 diff)
         run: go run ./cmd/reprocheck
