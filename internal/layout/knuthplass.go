@@ -25,7 +25,7 @@ import "math"
 // existing tryHyphenate path still applies. v0.18.x will weave
 // hyphen penalties into the DP frontier so optimal mode can break
 // inside long words too.
-func breakLinesOptimal(tokens []token, available float64) []line {
+func breakLinesOptimal(tokens []token, available float64, lang string) []line {
 	n := len(tokens)
 	if n == 0 {
 		return nil
@@ -35,7 +35,7 @@ func breakLinesOptimal(tokens []token, available float64) []line {
 	// hyphenation fallback that may rescue these inputs; defer.
 	for _, t := range tokens {
 		if !t.isSpace && t.width > available {
-			return breakLines(tokens, available)
+			return breakLines(tokens, available, lang)
 		}
 	}
 
@@ -158,7 +158,7 @@ func breakLinesOptimal(tokens []token, available float64) []line {
 	// budget cannot cover unusually long unbreakable boxes (defended
 	// against above) or when the available width is degenerate.
 	if bestDemerits[len(breaks)-1] >= hugeDemerits/2 {
-		return breakLines(tokens, available)
+		return breakLines(tokens, available, lang)
 	}
 
 	// Trace back: collect the chosen breakpoint indices in order.

@@ -28,14 +28,14 @@ func makeTokens(words []string) []token {
 }
 
 func TestKnuthPlassEmptyInputReturnsNil(t *testing.T) {
-	if got := breakLinesOptimal(nil, 100); got != nil {
+	if got := breakLinesOptimal(nil, 100, "en"); got != nil {
 		t.Errorf("expected nil for empty tokens, got %v", got)
 	}
 }
 
 func TestKnuthPlassFitsAllInOneLineWhenWidthIsAmple(t *testing.T) {
 	toks := makeTokens([]string{"foo", "bar", "baz"})
-	lines := breakLinesOptimal(toks, 1000)
+	lines := breakLinesOptimal(toks, 1000, "en")
 	if len(lines) != 1 {
 		t.Fatalf("expected 1 line on ample width, got %d", len(lines))
 	}
@@ -43,7 +43,7 @@ func TestKnuthPlassFitsAllInOneLineWhenWidthIsAmple(t *testing.T) {
 
 func TestKnuthPlassBreaksIntoMultipleLinesWhenNarrow(t *testing.T) {
 	toks := makeTokens([]string{"alpha", "beta", "gamma", "delta", "epsilon"})
-	lines := breakLinesOptimal(toks, 60)
+	lines := breakLinesOptimal(toks, 60, "en")
 	if len(lines) < 2 {
 		t.Fatalf("expected at least 2 lines on narrow width, got %d", len(lines))
 	}
@@ -71,8 +71,8 @@ func TestKnuthPlassDistributesMoreEvenlyThanGreedy(t *testing.T) {
 	toks := makeTokens(words)
 	const w = 80
 
-	greedy := breakLines(toks, w)
-	optimal := breakLinesOptimal(toks, w)
+	greedy := breakLines(toks, w, "en")
+	optimal := breakLinesOptimal(toks, w, "en")
 
 	if len(greedy) == 0 || len(optimal) == 0 {
 		t.Fatalf("both breakers must produce lines (greedy=%d, optimal=%d)",
@@ -108,7 +108,7 @@ func TestKnuthPlassFallsBackOnOversizedToken(t *testing.T) {
 	toks := []token{
 		{text: "aaaaaaaaaaaa", isSpace: false, width: 200},
 	}
-	lines := breakLinesOptimal(toks, 50)
+	lines := breakLinesOptimal(toks, 50, "en")
 	if len(lines) == 0 {
 		t.Fatalf("fallback should produce at least one line, got none")
 	}

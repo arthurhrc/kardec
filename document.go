@@ -131,6 +131,8 @@ type Document struct {
 	// AnchorMark slice for the page-number side of the answer.
 	labels map[string]labelInfo
 
+	language string // BCP-47, see SetLanguage
+
 	err error // first error encountered during builder usage; surfaced by Err and Render
 }
 
@@ -174,10 +176,8 @@ func (d *Document) DisablePDFA() *Document {
 // PDFAEnabled reports whether PDF/A markers will be emitted.
 func (d *Document) PDFAEnabled() bool { return d.pdfa }
 
-// EnableFontSubsetting opts the document into glyf-table subsetting:
-// every glyph not referenced by a PlacedItem is wiped from the
-// embedded TTF before the FontFile2 stream is FlateDecode-compressed.
-// Real documents drop ~70% of their PDF size with this on.
+// EnableFontSubsetting embeds only the glyphs the document uses. It is the
+// default; the method undoes DisableFontSubsetting.
 func (d *Document) EnableFontSubsetting() *Document {
 	if d.err != nil {
 		return d
@@ -186,8 +186,9 @@ func (d *Document) EnableFontSubsetting() *Document {
 	return d
 }
 
-// DisableFontSubsetting clears the subset flag set by
-// EnableFontSubsetting, restoring the full-font embed path.
+// DisableFontSubsetting embeds the fonts whole, which lets other software
+// edit the text with characters the document does not contain. Expect some
+// 200 KB more per font.
 func (d *Document) DisableFontSubsetting() *Document {
 	if d.err != nil {
 		return d
@@ -282,6 +283,8 @@ func NewWithSetup(setup PageSetup) *Document {
 		cur:      first,
 		styles:   BuiltinStyles(),
 		fonts:    typography.NewRegistry(),
+
+		subsetFonts: true,
 	}
 	// Best-effort: register the bundled OFL families so MeasureText works
 	// out of the box. A failure here is captured in the deferred error

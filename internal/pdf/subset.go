@@ -5,22 +5,14 @@ import (
 	"errors"
 )
 
-// subsetTrueType returns a copy of ttfBytes whose `glyf` table has
-// every glyph not in keepGIDs zeroed out. The structural tables
-// (loca, hmtx, cmap, maxp.numGlyphs) are left untouched, so the
-// glyph IDs callers reference stay valid; the savings appear once
-// the file is FlateDecode-compressed inside the PDF FontFile2
-// stream — long runs of zeros compress to nearly nothing.
+// subsetTrueType returns a font program with only the glyphs in keepGIDs
+// and the tables a PDF viewer reads (PDF 9.9, Table 126). Glyph IDs do not
+// change: dropped glyphs stay as empty entries.
 //
-// composite glyphs in keepGIDs are recursively expanded so their
-// component glyphs survive the zero-out pass.
+// Components of composite glyphs in keepGIDs are kept as well.
 //
-// Returns the original bytes unchanged when keepGIDs is nil — the
-// renderer keeps the full font for documents that opted out of
-// subsetting.
-//
-// Errors only on a malformed TTF (missing required tables, bad
-// offsets). The caller falls back to the full font in that case.
+// A nil keepGIDs returns the original bytes. Errors come from malformed
+// fonts; the caller then embeds the whole file.
 func subsetTrueType(ttfBytes []byte, keepGIDs map[uint16]bool) ([]byte, error) {
 	if keepGIDs == nil {
 		return ttfBytes, nil
@@ -61,11 +53,98 @@ func subsetTrueType(ttfBytes []byte, keepGIDs map[uint16]bool) ([]byte, error) {
 
 	expanded := expandKeepWithComposites(keepGIDs, offsets, ttfBytes, glyfStart, glyfEnd)
 
-	out := make([]byte, len(ttfBytes))
-	copy(out, ttfBytes)
-	zeroUnusedGlyphs(out, glyfStart, offsets, expanded, numGlyphs)
-	rewriteHeadChecksum(out, headStart)
-	return out, nil
+	var glyf []byte
+	loca := make([]byte, 0, 4*(numGlyphs+1))
+	for gid := 0; gid < numGlyphs; gid++ {
+		loca = binary.BigEndian.AppendUint32(loca, uint32(len(glyf)))
+		start, end := glyfStart+offsets[gid], glyfStart+offsets[gid+1]
+		if !expanded[uint16(gid)] || start >= end {
+			continue
+		}
+		if end > glyfEnd {
+			return nil, errors.New("pdf/subset: glyph overflows glyf")
+		}
+		glyf = append(glyf, ttfBytes[start:end]...)
+		for len(glyf)%4 != 0 {
+			glyf = append(glyf, 0)
+		}
+	}
+	loca = binary.BigEndian.AppendUint32(loca, uint32(len(glyf)))
+
+	head := append([]byte(nil), ttfBytes[headStart:headEnd]...)
+	binary.BigEndian.PutUint32(head[8:], 0)  // checksum adjustment, set below
+	binary.BigEndian.PutUint16(head[50:], 1) // long loca offsets
+
+	var parts []sfntTable
+	for _, tag := range []string{"cvt ", "fpgm", "glyf", "head", "hhea", "hmtx", "loca", "maxp", "prep"} {
+		data := []byte(nil)
+		switch tag {
+		case "glyf":
+			data = glyf
+		case "loca":
+			data = loca
+		case "head":
+			data = head
+		default:
+			start, end, ok := tables.span(tag)
+			if !ok {
+				continue
+			}
+			data = ttfBytes[start:end]
+		}
+		parts = append(parts, sfntTable{tag, data})
+	}
+	return buildSFNT(parts), nil
+}
+
+type sfntTable struct {
+	tag  string
+	data []byte
+}
+
+// buildSFNT assembles a TrueType file from tables sorted by tag.
+func buildSFNT(tables []sfntTable) []byte {
+	be := binary.BigEndian
+	n := len(tables)
+	power, log := 1, 0
+	for power*2 <= n {
+		power, log = power*2, log+1
+	}
+	out := be.AppendUint32(nil, 0x00010000)
+	for _, v := range []int{n, power * 16, log, (n - power) * 16} {
+		out = be.AppendUint16(out, uint16(v))
+	}
+	offset, headAt := 12+16*n, 0
+	for _, t := range tables {
+		if t.tag == "head" {
+			headAt = offset
+		}
+		out = append(out, t.tag...)
+		out = be.AppendUint32(out, sfntChecksum(t.data))
+		out = be.AppendUint32(out, uint32(offset))
+		out = be.AppendUint32(out, uint32(len(t.data)))
+		offset += (len(t.data) + 3) &^ 3
+	}
+	for _, t := range tables {
+		out = append(out, t.data...)
+		for len(out)%4 != 0 {
+			out = append(out, 0)
+		}
+	}
+	be.PutUint32(out[headAt+8:], 0xB1B0AFBA-sfntChecksum(out))
+	return out
+}
+
+// sfntChecksum sums data as big-endian words, zero-padding the tail.
+func sfntChecksum(data []byte) uint32 {
+	var sum uint32
+	for len(data) >= 4 {
+		sum += binary.BigEndian.Uint32(data)
+		data = data[4:]
+	}
+	var tail [4]byte
+	copy(tail[:], data)
+	return sum + binary.BigEndian.Uint32(tail[:])
 }
 
 // tableSet maps SFNT tag → (start, end) byte ranges in the input.
@@ -201,47 +280,4 @@ func readCompositeComponents(data []byte, start, end int) []uint16 {
 		}
 	}
 	return out
-}
-
-// zeroUnusedGlyphs walks every glyph and zeroes the bytes in glyf
-// for any glyph not in keep. Glyphs with zero length (already
-// empty) are skipped silently.
-func zeroUnusedGlyphs(data []byte, glyfStart int, offsets []int, keep map[uint16]bool, numGlyphs int) {
-	for gid := 0; gid < numGlyphs; gid++ {
-		if keep[uint16(gid)] {
-			continue
-		}
-		start := glyfStart + offsets[gid]
-		end := glyfStart + offsets[gid+1]
-		if start >= end {
-			continue
-		}
-		for i := start; i < end; i++ {
-			data[i] = 0
-		}
-	}
-}
-
-// rewriteHeadChecksum recomputes the file-wide checksum stored at
-// head[8:12] (the checksumAdjustment field). The value is the
-// difference between 0xB1B0AFBA and the running sum of the file
-// (with the field treated as zero during the calculation).
-func rewriteHeadChecksum(data []byte, headStart int) {
-	if headStart+12 > len(data) {
-		return
-	}
-	// Zero the field for the calculation.
-	binary.BigEndian.PutUint32(data[headStart+8:headStart+12], 0)
-	var sum uint32
-	for i := 0; i+4 <= len(data); i += 4 {
-		sum += binary.BigEndian.Uint32(data[i : i+4])
-	}
-	// Tail bytes (file length not multiple of 4) — pad with zero.
-	if rem := len(data) % 4; rem != 0 {
-		var tail [4]byte
-		copy(tail[:], data[len(data)-rem:])
-		sum += binary.BigEndian.Uint32(tail[:])
-	}
-	adjust := uint32(0xB1B0AFBA) - sum
-	binary.BigEndian.PutUint32(data[headStart+8:headStart+12], adjust)
 }

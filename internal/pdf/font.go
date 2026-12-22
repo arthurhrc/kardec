@@ -86,6 +86,9 @@ func emitTrueTypeIdentityH(ow *objectWriter, idx int, font EmbeddedFont, metrics
 	if len(font.KeepGIDs) > 0 {
 		if subset, err := subsetTrueType(font.TTFData, font.KeepGIDs); err == nil {
 			ttf = subset
+			psName = subsetTag(font.KeepGIDs) + "+" + psName
+		} else {
+			font.KeepGIDs = nil
 		}
 	}
 	compressed := flateAlways(ttf)
@@ -121,7 +124,7 @@ func emitTrueTypeIdentityH(ow *objectWriter, idx int, font EmbeddedFont, metrics
 	// index in PDF "scope" form: `gid [w1 w2 w3]` lists consecutive
 	// widths starting at gid. We collect the glyphs we have advance
 	// data for, sort, and emit one entry per contiguous run.
-	wArray := buildTrueTypeWArray(metrics, scale)
+	wArray := buildTrueTypeWArray(metrics, font.KeepGIDs, scale)
 	descendantBody := fmt.Sprintf(
 		"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /%s "+
 			"/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> "+
@@ -133,7 +136,7 @@ func emitTrueTypeIdentityH(ow *objectWriter, idx int, font EmbeddedFont, metrics
 	// 4. ToUnicode CMap built from the cmap table so PDF readers can
 	// extract text for Find / Copy / accessibility — same shape as
 	// the CFF font's CMap (one bfchar per used codepoint).
-	cmapBytes := buildIdentityHToUnicodeCMap(metrics)
+	cmapBytes := buildIdentityHToUnicodeCMap(metrics, font.KeepGIDs)
 	cmapCompressed := flateAlways(cmapBytes)
 	cmapID := ow.allocID()
 	ow.writeStreamObject(cmapID, fmt.Sprintf(
@@ -157,34 +160,61 @@ func emitTrueTypeIdentityH(ow *objectWriter, idx int, font EmbeddedFont, metrics
 	}, nil
 }
 
-// buildTrueTypeWArray emits the /W array body PDF 9.7.4 expects.
-// Empty AdvanceWidth list yields `[]` (acceptable; reader uses /DW
-// fallback). For non-empty input we group consecutive glyph indices
-// with the same advance into ranges and emit them as `gid [w]`
-// entries — the most compact form.
-func buildTrueTypeWArray(m *sfnt.Font, scale func(int16) int) string {
-	var b bytes.Buffer
-	b.WriteString("[")
-	if len(m.AdvanceWidth) == 0 {
-		b.WriteString("]")
-		return b.String()
+// buildTrueTypeWArray emits the /W array (PDF 9.7.4): one `gid [w ...]`
+// entry per run of consecutive glyphs, covering the glyphs in keep or, when
+// keep is nil, all of them.
+func buildTrueTypeWArray(m *sfnt.Font, keep map[uint16]bool, scale func(int16) int) string {
+	var gids []int
+	if keep == nil {
+		for gid := range m.AdvanceWidth {
+			gids = append(gids, gid)
+		}
+	} else {
+		for gid := range keep {
+			gids = append(gids, int(gid))
+		}
+		sort.Ints(gids)
 	}
-	// Simple form: one big run starting at GID 0.
-	fmt.Fprintf(&b, "0 [")
-	for i, w := range m.AdvanceWidth {
-		if i > 0 {
+	var b strings.Builder
+	b.WriteString("[")
+	for i, gid := range gids {
+		if i == 0 || gids[i-1] != gid-1 {
+			if i > 0 {
+				b.WriteString("] ")
+			}
+			fmt.Fprintf(&b, "%d [", gid)
+		} else {
 			b.WriteByte(' ')
 		}
-		fmt.Fprintf(&b, "%d", scale(int16(w)))
+		fmt.Fprintf(&b, "%d", scale(int16(m.Advance(uint16(gid)))))
 	}
-	b.WriteString("]]")
+	if len(gids) > 0 {
+		b.WriteString("]")
+	}
+	b.WriteString("]")
 	return b.String()
+}
+
+// subsetTag returns the six-letter prefix that marks a subset (PDF 9.6.4),
+// derived from its glyphs so output stays reproducible.
+func subsetTag(keep map[uint16]bool) string {
+	h := uint32(0)
+	for gid := range keep {
+		h += (uint32(gid) + 1) * 2654435761 // order-independent
+	}
+	tag := make([]byte, 6)
+	for i := range tag {
+		tag[i] = 'A' + byte(h%26)
+		h /= 26
+	}
+	return string(tag)
 }
 
 // buildIdentityHToUnicodeCMap writes a CMap mapping each glyph
 // index used by m's Cmap back to its source Unicode codepoint, so
-// PDF readers can extract text correctly.
-func buildIdentityHToUnicodeCMap(m *sfnt.Font) []byte {
+// PDF readers can extract text correctly. A non-nil keep limits it to
+// those glyphs.
+func buildIdentityHToUnicodeCMap(m *sfnt.Font, keep map[uint16]bool) []byte {
 	var b bytes.Buffer
 	b.WriteString("/CIDInit /ProcSet findresource begin\n")
 	b.WriteString("12 dict begin\n")
@@ -198,6 +228,9 @@ func buildIdentityHToUnicodeCMap(m *sfnt.Font) []byte {
 	// the lowest one wins, so the output does not depend on map order.
 	unicode := make(map[uint16]uint32, len(m.CmapUnicode))
 	for cp, gid := range m.CmapUnicode {
+		if keep != nil && !keep[gid] {
+			continue
+		}
 		if old, ok := unicode[gid]; !ok || cp < old {
 			unicode[gid] = cp
 		}

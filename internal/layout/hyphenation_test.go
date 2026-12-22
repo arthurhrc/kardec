@@ -28,7 +28,7 @@ func TestBreakLinesHyphenatesOversizedWord(t *testing.T) {
 			sizePt: 12, ascentPt: 8, descentPt: 2,
 		},
 	}
-	lines := breakLines(tokens, 30)
+	lines := breakLines(tokens, 30, "en")
 	if len(lines) < 2 {
 		t.Fatalf("hyphenation should produce at least 2 lines, got %d", len(lines))
 	}
@@ -48,7 +48,7 @@ func TestBreakLinesNoHyphenWhenWordIsShort(t *testing.T) {
 	tokens := []token{
 		{text: "the", width: 18, font: hyphenFont{}, sizePt: 12, ascentPt: 8, descentPt: 2},
 	}
-	lines := breakLines(tokens, 10) // forced overflow
+	lines := breakLines(tokens, 10, "en") // forced overflow
 	// No hyphenation possible: the breaker still emits one line
 	// carrying the word — the "must fit at least one token per
 	// line" invariant of the greedy breaker.

@@ -25,8 +25,9 @@ type token struct {
 	color         kardec.Color
 	ascentPt      float64
 	descentPt     float64
-	link          string // copied from the originating Run; empty when plain
-	footnoteRef   int    // 1-based footnote number; 0 when not a footnote marker
+	risePt        float64 // baseline shift upwards (superscripts)
+	link          string  // copied from the originating Run; empty when plain
+	footnoteRef   int     // 1-based footnote number; 0 when not a footnote marker
 	underline     bool
 	strikethrough bool
 	// mathBox carries the laid-out inline-math expression for tokens
@@ -68,6 +69,11 @@ func shapeRuns(runs []kardec.Run, fonts FontProvider, style blockStyle, defaultS
 		if v, ok := r.SizeOverride(); ok {
 			size = float64(v)
 		}
+		rise := 0.0
+		if r.FootnoteRef() > 0 {
+			rise = 0.35 * size
+			size *= 0.65
+		}
 		color := defaultColor
 		if v, ok := r.ColorOverride(); ok {
 			color = v
@@ -82,8 +88,9 @@ func shapeRuns(runs []kardec.Run, fonts FontProvider, style blockStyle, defaultS
 				font:          font,
 				sizePt:        size,
 				color:         color,
-				ascentPt:      asc,
-				descentPt:     desc,
+				ascentPt:      asc + rise,
+				descentPt:     max(desc-rise, 0),
+				risePt:        rise,
 				link:          r.Link(),
 				footnoteRef:   r.FootnoteRef(),
 				underline:     r.Underline(),
@@ -219,10 +226,10 @@ func isSpaceByte(b byte) bool { return b == ' ' || b == '\t' || b == '\n' }
 // splitOversized cuts words wider than a whole line into pieces that
 // fit, so a long URL or code wraps instead of running off the page.
 // Ordinary words are left for the breaker, which hyphenates them.
-func splitOversized(tokens []token, available float64) []token {
+func splitOversized(tokens []token, available float64, lang string) []token {
 	var out []token
 	for i, t := range tokens {
-		if t.isSpace || t.mathBox != nil || t.width <= available || available <= 0 || len(hyphenBreakPoints(t.text)) > 0 {
+		if t.isSpace || t.mathBox != nil || t.width <= available || available <= 0 || len(hyphenBreakPoints(t.text, lang)) > 0 {
 			if out != nil {
 				out = append(out, t)
 			}
@@ -260,11 +267,11 @@ func splitOversized(tokens []token, available float64) []token {
 // (plus a trailing hyphen) fit within remaining points. Returns the
 // head token (with the hyphen appended) and the tail token (the
 // remainder of the word) when a viable split exists.
-func tryHyphenate(t token, remaining float64) (token, token, bool) {
+func tryHyphenate(t token, remaining float64, lang string) (token, token, bool) {
 	if t.isSpace || t.text == "" || remaining <= 0 {
 		return token{}, token{}, false
 	}
-	breaks := hyphenBreakPoints(t.text)
+	breaks := hyphenBreakPoints(t.text, lang)
 	if len(breaks) == 0 {
 		return token{}, token{}, false
 	}
@@ -340,7 +347,7 @@ type line struct {
 // at the start of a fresh line is dropped; whitespace at the end of a line
 // is dropped from the width total (so justification has the correct gap
 // budget) but kept for downstream inspection if needed.
-func breakLines(tokens []token, available float64) []line {
+func breakLines(tokens []token, available float64, lang string) []line {
 	var lines []line
 	var cur line
 
@@ -387,7 +394,7 @@ func breakLines(tokens []token, available float64) []line {
 			if remaining <= 0 {
 				remaining = available
 			}
-			if head, tail, ok := tryHyphenate(t, remaining); ok {
+			if head, tail, ok := tryHyphenate(t, remaining, lang); ok {
 				pushToken(head)
 				flush()
 				t = tail

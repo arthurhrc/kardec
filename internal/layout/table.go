@@ -16,6 +16,7 @@ type tableLayout struct {
 	cols        []kardec.Column
 	widths      []float64
 	totalWidth  float64
+	padH, padV  float64
 	headerStyle blockStyle
 	cellStyle   blockStyle
 	fonts       FontProvider
@@ -41,6 +42,8 @@ func (e Engine) placeTable(cur *pageCursor, flush func(), tbl kardec.Table, head
 		widths:      computeColumnWidths(cols, cur.availableWidth()),
 		headerStyle: headerStyle, cellStyle: cellStyle, fonts: fonts,
 	}
+	h, v := tbl.CellPadding()
+	t.padH, t.padV = h.Points(), v.Points()
 	for _, w := range t.widths {
 		t.totalWidth += w
 	}
@@ -122,7 +125,7 @@ func (t *tableLayout) planRow(rowIdx int) []rowCellPlan {
 			break
 		}
 		tokens := shapeRuns(row.Cells[i].Runs, t.fonts, style, kardec.Pt(style.sizePt), style.color, nil)
-		plan[i].lines = t.engine.breakLines(tokens, plan[i].width)
+		plan[i].lines = t.engine.breakLines(tokens, max(plan[i].width-2*t.padH, 0))
 	}
 	return plan
 }
@@ -138,9 +141,9 @@ func (t *tableLayout) placeRow(rowIdx int) {
 	page := cur.y1 - cur.y0
 	var header []rowCellPlan
 	headerHeight := 0.0
-	if t.tbl.RepeatHeader() && rowIdx > 0 && cur.remainingHeight() < rowHeight(plan, style)+cur.noteCost(planRefs(plan)) {
+	if t.tbl.RepeatHeader() && rowIdx > 0 && cur.remainingHeight() < t.rowHeight(plan, style)+cur.noteCost(planRefs(plan)) {
 		header = t.planRow(0)
-		headerHeight = rowHeight(header, t.headerStyle)
+		headerHeight = t.rowHeight(header, t.headerStyle)
 		if headerHeight > page/2 {
 			header, headerHeight = nil, 0
 		}
@@ -161,7 +164,7 @@ func (t *tableLayout) placeRow(rowIdx int) {
 
 	const slack = 0.01 // absorbs floating-point noise
 	for {
-		height := rowHeight(plan, style)
+		height := t.rowHeight(plan, style)
 		available := cur.remainingHeight() - cur.noteCost(planRefs(plan)) + slack
 		if height <= available {
 			t.emitRow(plan, rowIdx, height)
@@ -172,12 +175,12 @@ func (t *tableLayout) placeRow(rowIdx int) {
 			continue
 		}
 		// Taller than a page: put down the lines that fit and carry on.
-		head, tail := splitRow(plan, style, available, fresh)
+		head, tail := splitRow(plan, style, available-2*t.padV, fresh)
 		if head == nil {
 			breakPage()
 			continue
 		}
-		t.emitRow(head, rowIdx, rowHeight(head, style))
+		t.emitRow(head, rowIdx, t.rowHeight(head, style))
 		if tail == nil {
 			return
 		}
@@ -186,9 +189,9 @@ func (t *tableLayout) placeRow(rowIdx int) {
 	}
 }
 
-// rowHeight returns the height of the tallest cell; an empty row is one
-// line tall.
-func rowHeight(plan []rowCellPlan, style blockStyle) float64 {
+// rowHeight returns the height of the tallest cell, padding included; an
+// empty row is one line tall.
+func (t *tableLayout) rowHeight(plan []rowCellPlan, style blockStyle) float64 {
 	height := style.lineHeight * style.sizePt
 	for _, p := range plan {
 		h := 0.0
@@ -198,7 +201,7 @@ func rowHeight(plan []rowCellPlan, style blockStyle) float64 {
 		}
 		height = math.Max(height, h)
 	}
-	return height
+	return height + 2*t.padV
 }
 
 // planRefs lists the footnotes referenced from a planned row.
@@ -292,7 +295,7 @@ func (t *tableLayout) emitRow(plan []rowCellPlan, rowIdx int, height float64) {
 	for i, p := range plan {
 		cur.curColIdx = i
 		col := mergedColumn(t.cols, p.colStart, p.span)
-		y := rowTop
+		y := rowTop + t.padV
 		if len(p.lines) == 0 {
 			// Nothing to draw, but the cell still exists: a table whose
 			// rows differ in length is unreadable to a screen reader.
@@ -303,7 +306,7 @@ func (t *tableLayout) emitRow(plan []rowCellPlan, rowIdx int, height float64) {
 		}
 		for _, ln := range p.lines {
 			h, baseline := lineBox(ln, style)
-			emitTableCellLine(cur, ln, col, p.span, cur.x0+p.x, p.width, y+baseline)
+			emitTableCellLine(cur, ln, col, p.span, cur.x0+p.x+t.padH, p.width-2*t.padH, y+baseline)
 			y += h
 		}
 	}
@@ -407,7 +410,7 @@ func emitTableCellLine(cur *pageCursor, ln line, col kardec.Column, span int, ce
 		}
 		cur.add(PlacedItem{
 			X:       kardec.Pt(x),
-			Y:       kardec.Pt(baselineY),
+			Y:       kardec.Pt(baselineY - t.risePt),
 			Text:    t.text,
 			Font:    t.font,
 			Size:    kardec.Pt(t.sizePt),

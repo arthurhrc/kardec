@@ -14,11 +14,19 @@ import (
 // faceIndex maps each (family, bold, italic) used in the document
 // to the index of the matching EmbeddedFont — produced by
 // assembleEmbeddedFonts in the same render pass.
-func applyFontSubset(embedded []pdf.EmbeddedFont, pages []layout.Page, faceIndex map[fontKey]int) {
+func applyFontSubset(embedded []pdf.EmbeddedFont, pages []layout.Page, faceIndex map[fontKey]int, watermark *pdf.Watermark) {
 	if len(embedded) == 0 {
 		return
 	}
 	usedRunes := collectRunesPerFont(pages, faceIndex, len(embedded))
+	if watermark != nil && watermark.FontID < len(usedRunes) {
+		if usedRunes[watermark.FontID] == nil {
+			usedRunes[watermark.FontID] = make(map[rune]bool)
+		}
+		for _, r := range watermark.Text {
+			usedRunes[watermark.FontID][r] = true
+		}
+	}
 	for fontID, runes := range usedRunes {
 		if len(runes) == 0 {
 			continue

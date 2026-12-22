@@ -137,7 +137,7 @@ func buildCFFWidthArray(m *sfnt.Font, scale func(int16) int) string {
 // mapping the PDF reader uses for text extraction. Returns the
 // indirect-object ID.
 func emitCFFToUnicodeCMap(ow *objectWriter, m *sfnt.Font) int {
-	compressed := flateAlways(buildIdentityHToUnicodeCMap(m))
+	compressed := flateAlways(buildIdentityHToUnicodeCMap(m, nil))
 	id := ow.allocID()
 	ow.writeStreamObject(id, fmt.Sprintf(
 		"/Length %d /Filter /FlateDecode",

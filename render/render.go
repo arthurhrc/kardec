@@ -96,9 +96,6 @@ func renderImpl(d *kardec.Document, w io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("render: build pdf model: %w", err)
 	}
-	if d.FontSubsetEnabled() {
-		applyFontSubset(model.Fonts, pages, fontIdx)
-	}
 	if d.PDFAEnabled() {
 		if _, encrypted := d.Encryption(); encrypted {
 			// Keep the protection the caller asked for and do not
@@ -117,12 +114,16 @@ func renderImpl(d *kardec.Document, w io.Writer) error {
 			UserPwd:     opts.UserPassword,
 			OwnerPwd:    opts.OwnerPassword,
 			Permissions: encryptionPermissionBits(opts.Permissions),
+			AES256:      opts.Algorithm == kardec.EncryptAES256,
 		}
 	}
+	model.Lang = d.Language()
 	if lang, ok := d.Tagged(); ok {
 		model.Tagged = true
 		warnInaccessible(d, pages)
-		model.Lang = lang
+		if lang != "" {
+			model.Lang = lang
+		}
 	}
 	//lint:ignore SA1019 friend-package seam; render is the legitimate caller
 	if cfg, ok := d.WatermarkResolved(); ok {
@@ -138,6 +139,9 @@ func renderImpl(d *kardec.Document, w io.Writer) error {
 			Opacity:  cfg.Opacity,
 			AngleDeg: cfg.AngleDeg,
 		}
+	}
+	if d.FontSubsetEnabled() {
+		applyFontSubset(model.Fonts, pages, fontIdx, model.Watermark)
 	}
 	model.Title = d.Title()
 	model.Author = d.Author()

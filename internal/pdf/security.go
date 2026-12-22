@@ -218,11 +218,14 @@ func hexEncodeBytes(b []byte) string {
 }
 
 // aesEncryptObject encrypts plaintext for a single PDF indirect
-// object with AES-128-CBC. The result is a 16-byte random IV
+// object with AES-CBC. The result is a 16-byte random IV
 // prepended to the ciphertext, with PKCS#7 padding on the
 // plaintext to a 16-byte boundary. Spec §7.6.3.4 algorithm 1.A.
 func aesEncryptObject(fileKey []byte, objNum, gen int, plaintext []byte) []byte {
-	key := objectKey(fileKey, objNum, gen, true)
+	key := fileKey // AES-256 uses the file key for every object
+	if len(fileKey) == 16 {
+		key = objectKey(fileKey, objNum, gen, true)
+	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		// 16-byte AES key — NewCipher only fails on invalid sizes,

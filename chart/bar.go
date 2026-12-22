@@ -52,9 +52,10 @@ func (b *BarChart) Render(width, height float64) []byte {
 	// Layout regions — title strip on top, axis labels on left,
 	// axis-tick labels on bottom. The body sits in the middle.
 	const titleH, axisLeftW, axisBottomH = 26.0, 50.0, 28.0
-	titleY := 18.0
+	// Leave room above the plot for the value of a full-height bar.
+	titleY := titleH + 6
 	if b.Title == "" {
-		titleY = 0
+		titleY = 14
 	}
 	plotX := axisLeftW
 	plotY := titleY

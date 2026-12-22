@@ -27,7 +27,7 @@ def check(condition, message):
 
 
 for path in sorted(out.glob("*.pdf")):
-    password = "user" if path.name == "encrypted.pdf" else ""
+    password = "user" if path.name.startswith("encrypted") else ""
     with pikepdf.open(path, password=password) as pdf:
         check(not pdf.check_pdf_syntax(), f"{path.name}: QPDF finds no syntax errors")
     doc = pymupdf.open(path)
@@ -39,10 +39,21 @@ for path in sorted(out.glob("*.pdf")):
     if path.name.startswith("minimal"):
         continue
     text = "".join(page.get_text() for page in doc)
-    check(text.count("palavra") == WORDS, f"{path.name}: no table text is lost")
+    check(text.count("item42") == WORDS, f"{path.name}: no table text is lost")
     check("\ufffd" not in text, f"{path.name}: every glyph maps back to Unicode")
     check(doc.metadata["title"] == "Relatório de conformidade", f"{path.name}: title survives")
     check("Texto e links" in [title for _, title, _ in doc.get_toc()], f"{path.name}: bookmarks survive")
+
+# Subsetting must not change a single pixel.
+subset, whole = (pymupdf.open(out / f"{name}.pdfa.ua.pdf") for name in ("full", "full-whole-fonts"))
+check((out / "full.pdfa.ua.pdf").stat().st_size < (out / "full-whole-fonts.pdfa.ua.pdf").stat().st_size,
+      "subset fonts make a smaller file")
+check(all(a.get_pixmap(dpi=100).samples == b.get_pixmap(dpi=100).samples for a, b in zip(subset, whole, strict=True)),
+      "subset and whole fonts render identically")
+
+for path in out.glob("encrypted-*.pdf"):
+    doc = pymupdf.open(path)
+    check(doc.authenticate("owner") & 4, f"{path.name}: accepts the owner password")
 
 roots = [x509.Certificate.load(p.read_bytes()) for p in out.glob("*.cer")]
 for name, count in (("signed-1.pdf", 1), ("signed-2.pdf", 2)):
