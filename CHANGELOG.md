@@ -6,12 +6,22 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Suggested version: **1.1.0**. No public identifier was removed or changed
-signature; there are new ones, listed under Added.
+## [1.1.0] — 2026-12-22
+
+> **Signatures made with 1.0.0 are invalid.** They fail verification, and
+> some readers cannot open the signed file. Sign those documents again with
+> 1.1.0.
+>
+> **Page content moves down by about one line.** Check documents with a fixed
+> layout before upgrading; see "Changed output" below.
 
 This release fixes features that did not work in 1.0.0: signatures did not
 verify, tables were drawn one line off, long table rows lost text, and pie
-charts were empty. Upgrading is recommended to everyone.
+charts were empty. Everyone should upgrade, and 1.0.0 is retracted: `go get`
+warns about it, and projects that use it keep building.
+
+Code written for 1.0.0 compiles unchanged. No public identifier was removed
+or changed signature.
 
 ### Changed output
 
@@ -1332,7 +1342,8 @@ dependency.
 - Go: 1.22+ (the project tracks `go.mod`'s declared toolchain version).
 - License: MIT for the source, OFL 1.1 for the bundled TTFs.
 
-[Unreleased]: https://github.com/arthurhrc/kardec/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/arthurhrc/kardec/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/arthurhrc/kardec/compare/v1.0.0...v1.1.0
 [0.15.0]: https://github.com/arthurhrc/kardec/releases/tag/v0.15.0
 [0.14.0]: https://github.com/arthurhrc/kardec/releases/tag/v0.14.0
 [0.13.0]: https://github.com/arthurhrc/kardec/releases/tag/v0.13.0
