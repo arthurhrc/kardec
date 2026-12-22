@@ -28,50 +28,40 @@ func (e Engine) placeTOC(cur *pageCursor, flush func(), doc *kardec.Document, to
 	available := cur.availableWidth()
 	lineHeight := style.lineHeight * style.sizePt
 
-	for n, h := range headings {
-		if cur.remainingHeight() < lineHeight {
-			flush()
-		}
+	for _, h := range headings {
 		// Indent deeper headings so the TOC visually mirrors the
 		// outline structure.
 		indent := float64(maxInt(0, h.level-1)) * style.sizePt * 1.4
-		// Reserve room on the right for the page number — three
-		// digits at the body size keeps the dotted leader proportional.
-		pagePlaceholder := tocPagePlaceholder + h.id + "}}"
+		// Reserve room on the right for the page number.
 		pageNumWidth := style.sizePt * 1.8
-		// Body uses the available area minus the indent and the
-		// reserved page-number column.
-		titleX := cur.x0 + indent
-		titleMaxWidth := available - indent - pageNumWidth - style.sizePt
 
-		// Emit the title with a hyperlink to the heading's auto-
-		// anchor. Click on the title text in a TOC and the reader
-		// jumps to the heading body — the natural expectation that
-		// was missing through v0.14 (only the sidebar outline
-		// links worked).
-		titleRuns := []kardec.Run{kardec.Text(h.title)}
-		titleTokens := shapeRuns(titleRuns, fonts, style, kardec.Pt(style.sizePt), style.color, nil)
+		// The title links to the heading's auto-anchor.
 		titleLink := "#" + tocHeadingAnchor(h.title)
-		emitInlineTokensWithLink(cur, titleTokens, titleX, cur.cursorY, titleLink)
-
-		// Compute how wide the title actually drew so we can stretch
-		// a dot leader between it and the page number.
-		titleWidth := tokensWidth(titleTokens)
-		if titleWidth > titleMaxWidth {
-			titleWidth = titleMaxWidth
+		titleTokens := shapeRuns([]kardec.Run{kardec.Text(h.title)}, fonts, style, kardec.Pt(style.sizePt), style.color, nil)
+		lines := e.breakLines(titleTokens, available-indent-pageNumWidth-style.sizePt)
+		if len(lines) == 0 {
+			lines = []line{{}}
 		}
-		dotStart := titleX + titleWidth + style.sizePt*0.5
-		dotEnd := cur.x0 + available - pageNumWidth
-		emitDotLeader(cur, dotStart, cur.cursorY, dotEnd-dotStart, style)
+		for i, ln := range lines {
+			if cur.remainingHeight() < lineHeight && !cur.atTop() {
+				flush()
+			}
+			_, baseline := lineBox(ln, style)
+			y := cur.cursorY + baseline
+			titleX := cur.x0 + indent
+			emitInlineTokensWithLink(cur, ln.tokens, titleX, y, titleLink)
+			if i == len(lines)-1 {
+				dotStart := titleX + ln.width + style.sizePt*0.5
+				dotEnd := cur.x0 + available - pageNumWidth
+				emitDotLeader(cur, dotStart, y, dotEnd-dotStart, style)
 
-		// Emit the page-number placeholder right-aligned within the
-		// reserved column.
-		pageRuns := []kardec.Run{kardec.Text(pagePlaceholder)}
-		pageTokens := shapeRuns(pageRuns, fonts, style, kardec.Pt(style.sizePt), style.color, nil)
-		emitInlineTokens(cur, pageTokens, cur.x0+available-tokensWidth(pageTokens), cur.cursorY)
-
-		_ = n
-		cur.cursorY += lineHeight
+				pageRuns := []kardec.Run{kardec.Text(tocPagePlaceholder + h.id + "}}")}
+				pageTokens := shapeRuns(pageRuns, fonts, style, kardec.Pt(style.sizePt), style.color, nil)
+				emitInlineTokensWithLink(cur, pageTokens, cur.x0+available-tokensWidth(pageTokens), y, titleLink)
+				cur.items[len(cur.items)-1].rightAligned = true
+			}
+			cur.cursorY += lineHeight
+		}
 	}
 	cur.cursorY += style.spaceAfterPt
 }
@@ -192,23 +182,26 @@ type indexableHeading struct {
 // matching HeadingMark on the laid-out pages.
 func collectIndexableHeadings(doc *kardec.Document, maxLevel int) []indexableHeading {
 	var out []indexableHeading
-	idx := 0
-	for _, sec := range doc.Sections() {
-		for _, b := range sec.Blocks {
-			h, ok := b.(kardec.Heading)
-			if !ok {
-				continue
+	var walk func(blocks []kardec.Block)
+	walk = func(blocks []kardec.Block) {
+		for _, b := range blocks {
+			switch v := b.(type) {
+			case kardec.KeepTogether:
+				walk(v.Blocks())
+			case kardec.Heading:
+				if maxLevel > 0 && v.Level() > maxLevel {
+					continue
+				}
+				out = append(out, indexableHeading{
+					id:    "h" + itoa(len(out)),
+					title: headingTitle(v),
+					level: v.Level(),
+				})
 			}
-			if maxLevel > 0 && h.Level() > maxLevel {
-				continue
-			}
-			out = append(out, indexableHeading{
-				id:    "h" + itoa(idx),
-				title: headingTitle(h),
-				level: h.Level(),
-			})
-			idx++
 		}
+	}
+	for _, sec := range doc.Sections() {
+		walk(sec.Blocks)
 	}
 	return out
 }
@@ -240,7 +233,7 @@ func patchTOCPlaceholders(pages []Page, doc *kardec.Document, maxLevel int) {
 				if ok {
 					replacement = itoa(pn)
 				}
-				pages[i].Items[j].Text = strings.ReplaceAll(text, marker, replacement)
+				replaceText(pages[i].Items, j, strings.ReplaceAll(text, marker, replacement))
 				break
 			}
 		}

@@ -272,7 +272,9 @@ func walkInline(d *Document, node ast.Node, source []byte, bold, italic bool, ou
 		// concatenated into "fluent builder.Body" instead of "fluent
 		// builder. Body". Match CommonMark §6.8: a soft line break
 		// is rendered as a space.
-		if n.HardLineBreak() || n.SoftLineBreak() {
+		if n.HardLineBreak() {
+			*out = append(*out, Text("\n"))
+		} else if n.SoftLineBreak() {
 			*out = append(*out, Text(" "))
 		}
 	case *ast.Emphasis:

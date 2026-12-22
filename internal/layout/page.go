@@ -130,6 +130,10 @@ type PlacedItem struct {
 	// the same Link target into one rectangular annotation per page.
 	Link string
 
+	// rightAligned marks text whose right edge must stay put when a page
+	// placeholder in it is replaced.
+	rightAligned bool
+
 	// Rect is non-nil when this PlacedItem represents a filled
 	// rectangle drawn at (X, Y) with the dimensions and color stored
 	// on PlacedRect. Used by the math layout engine for fraction

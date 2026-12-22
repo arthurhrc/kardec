@@ -11,12 +11,6 @@ import (
 // the math parser, the math layout engine, and finally walking the
 // resulting Box tree to emit PlacedItem glyph entries on the page
 // cursor.
-//
-// v0.3 limitation — Box.Rules (fraction bars, square-root overlines)
-// are not yet emitted. The math glyphs land on the page and remain
-// visually identifiable, but frac and sqrt look "naked". Rule emission
-// requires a rectangle/line primitive in the PDF writer; that lands in
-// v0.3.x once the writer grows a RectDraw type. Documented in CHANGELOG.
 func (e Engine) placeMath(cur *pageCursor, flush func(), doc *kardec.Document, m kardec.Math, blockStyle blockStyle) error {
 	expr, err := mathast.Parse(m.Source())
 	if err != nil {
@@ -77,21 +71,12 @@ func (e Engine) placeMath(cur *pageCursor, flush func(), doc *kardec.Document, m
 //
 // PlacedItem.Y carries each glyph's BASELINE in top-left page
 // coordinates because the PDF writer's Td operator positions the
-// text baseline (not the top edge) at the supplied Y. The baseline
-// for a glyph at top g.Y is g.Y + glyph_ascent — we approximate the
-// ascent at 0.7 × SizePt, the same fallback the typography Measure
-// helper uses.
-//
-// (Through v0.21 emitMathBox confused the convention: the old
-// formula `baselineY - 0.7*g.SizePt + g.Y` mixed parent-baseline
-// and glyph-top semantics, so superscripts and subscripts in inline
-// math collapsed onto the base glyph's row. Fixed in v0.21.1.)
+// text baseline (not the top edge) at the supplied Y.
 func emitMathBox(cur *pageCursor, box mathlayout.Box, originX, originY float64, color kardec.Color) {
 	for _, g := range box.Glyphs {
-		glyphAscent := 0.7 * g.SizePt
 		cur.items = append(cur.items, PlacedItem{
 			X:      kardec.Pt(originX + g.X),
-			Y:      kardec.Pt(originY + g.Y + glyphAscent),
+			Y:      kardec.Pt(originY + g.Y + g.Ascent),
 			Text:   string(g.Rune),
 			Font:   &mathFont{rune: g.Rune},
 			Size:   kardec.Pt(g.SizePt),

@@ -30,16 +30,18 @@ func (e Engine) placeListLevel(cur *pageCursor, flush func(), doc *kardec.Docume
 	itemStyle.spaceBeforePt = 0
 	itemStyle.spaceAfterPt = 0.4 * baseStyle.sizePt
 
-	// Reserve indentation by shifting x0 for the duration of this
-	// level. Restoring at the end keeps siblings unaffected.
-	originalX0 := cur.x0
-	cur.x0 += indent
-	defer func() { cur.x0 = originalX0 }()
+	cur.shift(indent)
+	defer cur.shift(-indent)
 
 	for i, item := range list.Items() {
 		marker := listMarker(list.Style(), depth, i)
-		runs := append([]kardec.Run{kardec.Text(marker)}, item.Runs...)
-		if err := e.placeTextBlock(cur, flush, doc, runs, itemStyle, fonts); err != nil {
+		itemStyle.marker = shapeRuns([]kardec.Run{kardec.Text(marker)}, fonts, itemStyle, kardec.Pt(itemStyle.sizePt), itemStyle.color, nil)
+		// Wrapped lines align with the text, not with the marker.
+		hang := tokensWidth(itemStyle.marker)
+		cur.shift(hang)
+		err := e.placeTextBlock(cur, flush, doc, item.Runs, itemStyle, fonts)
+		cur.shift(-hang)
+		if err != nil {
 			return err
 		}
 		for _, child := range item.Children {

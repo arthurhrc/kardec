@@ -33,7 +33,10 @@ func (e Engine) placeKeepTogether(
 		return nil
 	}
 
-	snap := snapshotCursor(cur, len(*pages))
+	// The cursor is a value: copying it captures the column, the items
+	// and the footnotes. Items appended later may reuse the backing array,
+	// but only past the length restored here.
+	before, pageCount := *cur, len(*pages)
 	flushed := false
 	wrapped := func() {
 		flushed = true
@@ -53,46 +56,17 @@ func (e Engine) placeKeepTogether(
 	// column/page, and re-place using the real flush so an oversized
 	// group can overflow naturally (no second wrapping = no second
 	// rollback).
-	restoreCursor(cur, snap)
-	*pages = (*pages)[:snap.pageCount]
-	flush()
+	// At the top of a page another flush would only leave a blank page
+	// behind.
+	*cur = before
+	*pages = (*pages)[:pageCount]
+	if !cur.atTop() {
+		flush()
+	}
 	for _, b := range blocks {
 		if err := e.placeBlock(cur, flush, pageFlush, doc, sec, b, fonts, pages); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-// cursorSnapshot captures enough of the cursor's state to restore it
-// after a speculative placement. Slice headers are recorded by length;
-// the underlying arrays are not copied because restore() truncates
-// rather than rewrites — appended-but-discarded items become
-// unreachable garbage.
-type cursorSnapshot struct {
-	items     int
-	headings  int
-	anchors   int
-	footnotes int
-	cursorY   float64
-	pageCount int
-}
-
-func snapshotCursor(cur *pageCursor, pageCount int) cursorSnapshot {
-	return cursorSnapshot{
-		items:     len(cur.items),
-		headings:  len(cur.headings),
-		anchors:   len(cur.anchors),
-		footnotes: len(cur.footnoteRefs),
-		cursorY:   cur.cursorY,
-		pageCount: pageCount,
-	}
-}
-
-func restoreCursor(cur *pageCursor, snap cursorSnapshot) {
-	cur.items = cur.items[:snap.items]
-	cur.headings = cur.headings[:snap.headings]
-	cur.anchors = cur.anchors[:snap.anchors]
-	cur.footnoteRefs = cur.footnoteRefs[:snap.footnotes]
-	cur.cursorY = snap.cursorY
 }

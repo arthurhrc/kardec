@@ -56,6 +56,10 @@ type PlacedGlyph struct {
 	// super-script glyphs carry their reduced size here so the renderer
 	// can pick the right font scale without extra context.
 	SizePt float64
+
+	// Ascent is the rise of the glyph above its baseline that Y was
+	// computed with; the baseline sits at Y + Ascent.
+	Ascent float64
 }
 
 // Rule is a horizontal line drawn at a fixed offset within its
