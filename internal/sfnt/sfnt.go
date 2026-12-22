@@ -188,6 +188,7 @@ func Parse(data []byte) (*Font, error) {
 
 	if cmap, ok := tables["cmap"]; ok {
 		parseCmapFormat4(cmap, m.CmapUnicode)
+		parseCmapFormat12(cmap, m.CmapUnicode)
 	}
 
 	if name, ok := tables["name"]; ok {
@@ -286,6 +287,47 @@ func parseCmapFormat4(data []byte, dst map[uint32]uint16) {
 				dst[c] = glyph
 			}
 		}
+	}
+}
+
+// parseCmapFormat12 adds the mappings of a full-Unicode subtable, which is
+// where characters outside the BMP (rare ideographs, emoji) live.
+func parseCmapFormat12(data []byte, dst map[uint32]uint16) {
+	be := binary.BigEndian
+	if len(data) < 4 {
+		return
+	}
+	for i := 0; i < int(be.Uint16(data[2:4])); i++ {
+		rec := 4 + i*8
+		if rec+8 > len(data) {
+			return
+		}
+		platform, encoding := be.Uint16(data[rec:]), be.Uint16(data[rec+2:])
+		off := uint64(be.Uint32(data[rec+4:]))
+		if !(platform == 3 && encoding == 10) && platform != 0 || off+16 > uint64(len(data)) {
+			continue
+		}
+		sub := data[off:]
+		if be.Uint16(sub) != 12 {
+			continue
+		}
+		groups := uint64(be.Uint32(sub[12:]))
+		if 16+groups*12 > uint64(len(sub)) {
+			return
+		}
+		for g := uint64(0); g < groups; g++ {
+			rec := sub[16+g*12:]
+			start, end, gid := be.Uint32(rec), be.Uint32(rec[4:]), be.Uint32(rec[8:])
+			if end < start || end > 0x10FFFF {
+				continue
+			}
+			for cp := start; cp <= end; cp++ {
+				if id := gid + cp - start; id > 0 && id <= 0xFFFF {
+					dst[cp] = uint16(id)
+				}
+			}
+		}
+		return
 	}
 }
 

@@ -57,7 +57,7 @@ func (e Engine) placeImage(cur *pageCursor, flush func(), img kardec.Image) erro
 		x = cur.x0 + available - w
 	}
 
-	cur.items = append(cur.items, PlacedItem{
+	cur.add(PlacedItem{
 		X: kardec.Pt(x),
 		Y: kardec.Pt(cur.cursorY),
 		Image: &PlacedImage{

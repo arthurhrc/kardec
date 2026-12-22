@@ -172,7 +172,7 @@ func emitLine(cur *pageCursor, ln line, style blockStyle, isLastLine bool) {
 			x += t.width
 			continue
 		}
-		cur.items = append(cur.items, PlacedItem{
+		cur.add(PlacedItem{
 			X:     kardec.Pt(x),
 			Y:     kardec.Pt(baselineY),
 			Text:  t.text,
@@ -217,7 +217,7 @@ func emitJustifiedLine(cur *pageCursor, ln line, available, baselineY float64) {
 			x += t.width
 			continue
 		}
-		cur.items = append(cur.items, PlacedItem{
+		cur.add(PlacedItem{
 			X:     kardec.Pt(x),
 			Y:     kardec.Pt(baselineY),
 			Text:  t.text,
@@ -256,7 +256,7 @@ func emitDecorations(cur *pageCursor, t token, x, baselineY float64) {
 		thickness = 0.4
 	}
 	if t.underline {
-		cur.items = append(cur.items, PlacedItem{
+		cur.add(PlacedItem{
 			X: kardec.Pt(x),
 			Y: kardec.Pt(baselineY + t.sizePt*underlineOffsetFrac),
 			Rect: &PlacedRect{
@@ -267,7 +267,7 @@ func emitDecorations(cur *pageCursor, t token, x, baselineY float64) {
 		})
 	}
 	if t.strikethrough {
-		cur.items = append(cur.items, PlacedItem{
+		cur.add(PlacedItem{
 			X: kardec.Pt(x),
 			Y: kardec.Pt(baselineY + t.sizePt*strikethroughOffsetFrac),
 			Rect: &PlacedRect{

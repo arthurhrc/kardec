@@ -90,6 +90,7 @@ func renderImpl(d *kardec.Document, w io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("render: layout: %w", err)
 	}
+	warnMissingGlyphs(d, pages)
 
 	model, fontIdx, err := buildPDFModel(pages, registry)
 	if err != nil {
@@ -120,6 +121,7 @@ func renderImpl(d *kardec.Document, w io.Writer) error {
 	}
 	if lang, ok := d.Tagged(); ok {
 		model.Tagged = true
+		warnInaccessible(d, pages)
 		model.Lang = lang
 	}
 	//lint:ignore SA1019 friend-package seam; render is the legitimate caller
@@ -197,15 +199,16 @@ func buildPDFModel(pages []layout.Page, registry *typography.Registry) (pdf.Docu
 		// resolves repeated backgrounds (every page in a section
 		// shares one) to a single XObject.
 		if id, ok := bgIndex[string(lp.BackgroundImage)]; ok && len(lp.BackgroundImage) > 0 {
-			pdfPage.Images = append(pdfPage.Images, pdf.ImageDraw{
+			pdfPage.Background = &pdf.ImageDraw{
 				X:       0,
 				Y:       0,
 				W:       pdfPage.Width,
 				H:       pdfPage.Height,
 				ImageID: id,
-			})
+			}
 		}
 		linkRanges := newLinkRangeAccumulator()
+		var itemLinks []int // per text item, 1-based index of its link
 		for _, item := range lp.Items {
 			if item.Rect != nil {
 				w := item.Rect.Width.Points()
@@ -253,21 +256,21 @@ func buildPDFModel(pages []layout.Page, registry *typography.Registry) (pdf.Docu
 				FontSize: item.Size.Points(),
 				Color:    pdf.Color{R: item.Color.R, G: item.Color.G, B: item.Color.B},
 			})
-			if item.Link != "" {
-				// Approximate the visible glyph extent by font size:
-				// width = len(text) × size × 0.55 keeps the click box
-				// generous without TTF-precise measurement.
-				w := float64(len(item.Text)) * item.Size.Points() * 0.55
+			link := 0
+			if item.Link != "" && item.Font != nil {
+				w, _, _ := item.Font.Measure(item.Text, item.Size.Points())
 				h := item.Size.Points() * 1.2
-				linkRanges.add(item.Link, pdfX, pdfY-item.Size.Points()*0.2, w, h)
+				owner := linkOwner{item.BlockID, item.TableID, item.RowIdx, item.ColIdx}
+				link = linkRanges.add(item.Link, item.Text, owner, pdfX, pdfY-item.Size.Points()*0.2, w, h)
 			}
+			itemLinks = append(itemLinks, link)
 		}
 		pdfPage.Links = linkRanges.flush()
 		// Per-block PDF/UA structure groups: walk the layout
 		// items in order and start a new StructBlock every time
 		// the role changes. Items with empty role are folded
 		// into the surrounding block.
-		pdfPage.StructBlocks = buildStructBlocks(lp)
+		pdfPage.StructBlocks = buildStructBlocks(lp, itemLinks)
 		out.Pages = append(out.Pages, pdfPage)
 	}
 	return out, index, nil
@@ -283,12 +286,12 @@ func buildPDFModel(pages []layout.Page, registry *typography.Registry) (pdf.Docu
 // doesn't yet wire through). Within a page, every H1 starts a new
 // Sect and absorbs the following P / H2-H6 / Figure / Table blocks
 // into its Children. Pages with no H1 stay flat.
-func buildStructBlocks(p layout.Page) []pdf.StructBlock {
+func buildStructBlocks(p layout.Page, itemLinks []int) []pdf.StructBlock {
 	leaves := buildLeafBlocks(p)
 	if len(leaves) == 0 {
 		return nil
 	}
-	flat := foldTableHierarchy(leaves)
+	flat := foldTableHierarchy(leaves, itemLinks)
 	return foldSectHierarchy(flat)
 }
 
@@ -344,7 +347,8 @@ func buildLeafBlocks(p layout.Page) []leafBlock {
 	pdfTextIdx := 0
 	pdfImageIdx := 0
 	flush := func(at int, atImg int) {
-		if cur.role == "" {
+		empty := cur.itemStart == at && cur.imageStart == atImg
+		if cur.role == "" || cur.role == string(layout.BlockRoleArtifact) || empty {
 			return
 		}
 		cur.itemEnd = at
@@ -361,7 +365,10 @@ func buildLeafBlocks(p layout.Page) []leafBlock {
 		// colIdx; transitioning rowIdx + colIdx within the same
 		// tableID still requires a new leaf because each cell
 		// owns its own MCID.
-		newLeaf := role != cur.role ||
+		if it.Rect != nil {
+			continue // drawn as an artifact, outside the structure
+		}
+		newLeaf := role != cur.role || it.BlockID != cur.blockID ||
 			it.TableID != cur.tableID ||
 			(it.TableID != 0 && (it.RowIdx != cur.rowIdx || it.ColIdx != cur.colIdx))
 		if newLeaf {
@@ -373,13 +380,14 @@ func buildLeafBlocks(p layout.Page) []leafBlock {
 				tableID:    it.TableID,
 				rowIdx:     it.RowIdx,
 				colIdx:     it.ColIdx,
+				colSpan:    it.ColSpan,
+				blockID:    it.BlockID,
+				alt:        it.Alt,
 			}
 		}
 		switch {
 		case it.Image != nil:
 			pdfImageIdx++
-		case it.Rect != nil:
-			// Rects don't contribute to MCIDs.
 		default:
 			pdfTextIdx++
 		}
@@ -399,25 +407,56 @@ type leafBlock struct {
 	tableID    int
 	rowIdx     int
 	colIdx     int
+	colSpan    int
+	blockID    int
+	alt        string
+}
+
+// structBlock converts the leaf. Hyperlinks inside it become /Link
+// children, with the text around them in /Span siblings.
+func (l leafBlock) structBlock(itemLinks []int) pdf.StructBlock {
+	b := pdf.StructBlock{
+		Role:       l.role,
+		Alt:        l.alt,
+		ColSpan:    l.colSpan,
+		ItemStart:  l.itemStart,
+		ItemEnd:    l.itemEnd,
+		ImageStart: l.imageStart,
+		ImageEnd:   l.imageEnd,
+	}
+	hasLink := false
+	for _, link := range itemLinks[l.itemStart:l.itemEnd] {
+		hasLink = hasLink || link > 0
+	}
+	if !hasLink {
+		return b
+	}
+	for i := l.itemStart; i < l.itemEnd; {
+		end := i + 1
+		for end < l.itemEnd && itemLinks[end] == itemLinks[i] {
+			end++
+		}
+		child := pdf.StructBlock{Role: "Span", ItemStart: i, ItemEnd: end}
+		if itemLinks[i] > 0 {
+			child.Role, child.Link = "Link", itemLinks[i]
+		}
+		b.Children = append(b.Children, child)
+		i = end
+	}
+	return b
 }
 
 // foldTableHierarchy walks the flat leaf sequence and groups
 // consecutive cells (TableID == same, non-zero) into a /Table
 // container, with one /TR child per row, one /TD or /TH child per
 // cell. Non-table leaves pass through unchanged at the same level.
-func foldTableHierarchy(leaves []leafBlock) []pdf.StructBlock {
+func foldTableHierarchy(leaves []leafBlock, itemLinks []int) []pdf.StructBlock {
 	var out []pdf.StructBlock
 	i := 0
 	for i < len(leaves) {
 		L := leaves[i]
 		if L.tableID == 0 {
-			out = append(out, pdf.StructBlock{
-				Role:       L.role,
-				ItemStart:  L.itemStart,
-				ItemEnd:    L.itemEnd,
-				ImageStart: L.imageStart,
-				ImageEnd:   L.imageEnd,
-			})
+			out = append(out, L.structBlock(itemLinks))
 			i++
 			continue
 		}
@@ -435,13 +474,7 @@ func foldTableHierarchy(leaves []leafBlock) []pdf.StructBlock {
 				curRow = nil
 				curRowIdx = c.rowIdx
 			}
-			curRow = append(curRow, pdf.StructBlock{
-				Role:       c.role, // TD or TH
-				ItemStart:  c.itemStart,
-				ItemEnd:    c.itemEnd,
-				ImageStart: c.imageStart,
-				ImageEnd:   c.imageEnd,
-			})
+			curRow = append(curRow, c.structBlock(itemLinks))
 			i++
 		}
 		if len(curRow) > 0 {

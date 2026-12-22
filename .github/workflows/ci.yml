@@ -112,6 +112,44 @@ jobs:
           go install golang.org/x/vuln/cmd/govulncheck@latest
           govulncheck ./...
 
+  # What the library writes, judged by software that is not the library.
+  conformance:
+    runs-on: ubuntu-latest
+    env:
+      # v1.30.4, pinned by digest.
+      VERAPDF: verapdf/cli@sha256:63368707c56282f201d51c04b6697e0f25ba80fae48a855955cecb31512f2d88
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: render the samples
+        run: go run ./cmd/conformance out
+      - name: PDF/A-2b and PDF/UA-1 (veraPDF)
+        run: |
+          validate() {
+            flavour=$1; shift
+            for file in "$@"; do
+              docker run --rm -v "$PWD/out:/data:ro" "$VERAPDF" \
+                --flavour "$flavour" --format text -v "/data/$(basename "$file")"
+            done
+          }
+          validate 2b out/*.pdfa*.pdf out/signed-*.pdf
+          validate ua1 out/*.ua.pdf out/signed-1.pdf
+      - name: signatures, encryption and readability (pyHanko, QPDF, MuPDF)
+        run: |
+          pip install --quiet pyhanko==0.38.2 pikepdf==10.18.5 pymupdf==2.3
+          python -W ignore cmd/conformance/check.py out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: conformance-samples
+          path: out
+
   build-examples:
     runs-on: ubuntu-latest
     steps:

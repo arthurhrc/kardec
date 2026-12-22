@@ -59,7 +59,7 @@ func shapeRuns(runs []kardec.Run, fonts FontProvider, style blockStyle, defaultS
 			}
 			continue
 		}
-		text := r.Text()
+		text := invisible.Replace(r.Text())
 		if text == "" {
 			continue
 		}
@@ -152,6 +152,11 @@ type mathFontMarker struct{}
 func (*mathFontMarker) Measure(text string, sizePt float64) (float64, float64, float64) {
 	return float64(len(text)) * sizePt * 0.5, sizePt * 0.7, sizePt * 0.2
 }
+
+// invisible removes characters that have no ink and that most fonts lack,
+// which would otherwise print as missing-glyph boxes: zero-width space,
+// word joiner, byte-order mark and soft hyphen.
+var invisible = strings.NewReplacer("\u200b", "", "\u2060", "", "\ufeff", "", "\u00ad", "")
 
 // pagePlaceholder matches the markers replaced by a page number once
 // pagination is known.

@@ -74,6 +74,11 @@ const (
 	BlockRoleH6      BlockRole = "H6"
 	BlockRoleFigure  BlockRole = "Figure"
 	BlockRoleCaption BlockRole = "Caption"
+	BlockRoleFormula BlockRole = "Formula"
+
+	// BlockRoleArtifact marks running headers, footers and other
+	// decoration that assistive technology must skip.
+	BlockRoleArtifact BlockRole = "Artifact"
 )
 
 // PlacedItem is a positioned, fully styled fragment ready to be drawn.
@@ -86,6 +91,12 @@ type PlacedItem struct {
 	// structural blocks for tagging. Empty value is treated as "P".
 	Role BlockRole
 
+	// BlockID identifies the source block; items of different blocks
+	// are never merged into one structure element. Alt is the block's
+	// text alternative (figures and formulas).
+	BlockID int
+	Alt     string
+
 	// TableID is non-zero when this item belongs to a table cell.
 	// Items with the same TableID share a /Table parent in the
 	// PDF/UA structure tree. RowIdx and ColIdx are 0-based; cells
@@ -96,6 +107,9 @@ type PlacedItem struct {
 	TableID int
 	RowIdx  int
 	ColIdx  int
+
+	// ColSpan is the number of columns the cell covers; 0 means one.
+	ColSpan int
 
 	// X and Y are the top-left coordinates of the item, in PDF points,
 	// relative to the page's top-left corner.

@@ -49,6 +49,7 @@ type Image struct {
 	width     Length
 	height    Length
 	alignment Alignment
+	alt       string
 }
 
 // blockKind implements Block.
@@ -60,6 +61,9 @@ func (i Image) Data() []byte { return i.data }
 
 // Format reports the on-disk encoding of Data.
 func (i Image) Format() ImageFormat { return i.format }
+
+// AltText returns the text alternative set with ImageBuilder.Alt.
+func (i Image) AltText() string { return i.alt }
 
 // Width returns the requested target width in points (zero means
 // "derive from height or natural size").
@@ -198,6 +202,14 @@ func (b *ImageBuilder) Height(h Length) *ImageBuilder {
 	return b
 }
 
+// Alt sets the text a screen reader announces in place of the image. It is
+// written to tagged documents (SetTagged), where every image needs one;
+// without it, the caption is used.
+func (b *ImageBuilder) Alt(text string) *ImageBuilder {
+	b.img.alt = text
+	return b
+}
+
 // Center horizontally centers the image in the page's content area.
 func (b *ImageBuilder) Center() *ImageBuilder {
 	b.img.alignment = AlignCenter
@@ -260,6 +272,11 @@ func (b *ImageBuilder) Build() *Document {
 	}
 	if len(b.img.data) == 0 {
 		return b.doc.fail(errors.New("kardec: image with no data"))
+	}
+	if b.img.alt == "" {
+		for _, r := range b.caption {
+			b.img.alt += r.Text()
+		}
 	}
 	figureNumber := 0
 	if b.label != "" {

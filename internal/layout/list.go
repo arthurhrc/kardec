@@ -35,6 +35,7 @@ func (e Engine) placeListLevel(cur *pageCursor, flush func(), doc *kardec.Docume
 
 	for i, item := range list.Items() {
 		marker := listMarker(list.Style(), depth, i)
+		cur.blockID++
 		itemStyle.marker = shapeRuns([]kardec.Run{kardec.Text(marker)}, fonts, itemStyle, kardec.Pt(itemStyle.sizePt), itemStyle.color, nil)
 		// Wrapped lines align with the text, not with the marker.
 		hang := tokensWidth(itemStyle.marker)

@@ -13,8 +13,13 @@ import "github.com/arthurhrc/kardec/internal/pdf"
 // pending range is flushed and a new one starts.
 type linkRangeAccumulator struct {
 	pending  *pdf.LinkAnnot
+	owner    linkOwner
 	finished []pdf.LinkAnnot
 }
+
+// linkOwner is the structure element a fragment belongs to. A link never
+// spans two of them, so each annotation has a single parent.
+type linkOwner struct{ block, table, row, col int }
 
 func newLinkRangeAccumulator() *linkRangeAccumulator {
 	return &linkRangeAccumulator{}
@@ -23,10 +28,11 @@ func newLinkRangeAccumulator() *linkRangeAccumulator {
 // add registers a single text fragment with its bounding box and
 // hyperlink target. Consecutive fragments sharing the same target on
 // the same vertical band are merged. Targets starting with "#" route
-// to a /GoTo action via DestName; all others land as /URI.
-func (a *linkRangeAccumulator) add(target string, x, y, w, h float64) {
+// to a /GoTo action via DestName; all others land as /URI. It returns the
+// 1-based index the annotation will have in the slice flush returns.
+func (a *linkRangeAccumulator) add(target, text string, owner linkOwner, x, y, w, h float64) int {
 	uri, dest := splitLinkTarget(target)
-	if a.pending != nil && a.pending.URI == uri && a.pending.DestName == dest && sameLine(a.pending, y, h) {
+	if a.pending != nil && a.owner == owner && a.pending.URI == uri && a.pending.DestName == dest && sameLine(a.pending, y, h) {
 		right := x + w
 		newRight := maxF(a.pending.X+a.pending.W, right)
 		a.pending.X = minF(a.pending.X, x)
@@ -35,12 +41,15 @@ func (a *linkRangeAccumulator) add(target string, x, y, w, h float64) {
 		topNew := y + h
 		a.pending.Y = minF(a.pending.Y, y)
 		a.pending.H = maxF(topOld, topNew) - a.pending.Y
-		return
+		a.pending.Text += " " + text
+		return len(a.finished) + 1
 	}
 	if a.pending != nil {
 		a.finished = append(a.finished, *a.pending)
 	}
-	a.pending = &pdf.LinkAnnot{X: x, Y: y, W: w, H: h, URI: uri, DestName: dest}
+	a.pending = &pdf.LinkAnnot{X: x, Y: y, W: w, H: h, URI: uri, DestName: dest, Text: text}
+	a.owner = owner
+	return len(a.finished) + 1
 }
 
 // splitLinkTarget classifies a Run.Link payload as either an external

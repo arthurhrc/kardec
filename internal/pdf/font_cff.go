@@ -137,67 +137,11 @@ func buildCFFWidthArray(m *sfnt.Font, scale func(int16) int) string {
 // mapping the PDF reader uses for text extraction. Returns the
 // indirect-object ID.
 func emitCFFToUnicodeCMap(ow *objectWriter, m *sfnt.Font) int {
-	// Build glyph-id → codepoint (first one wins on glyph reuse;
-	// multiple codepoints sharing a glyph is fine for our purposes
-	// because the math font uses 1:1 mapping).
-	glyphToUni := make(map[uint16]uint32, len(m.CmapUnicode))
-	for cp, gid := range m.CmapUnicode {
-		if _, exists := glyphToUni[gid]; !exists {
-			glyphToUni[gid] = cp
-		}
-	}
-
-	var b strings.Builder
-	b.WriteString("/CIDInit /ProcSet findresource begin\n")
-	b.WriteString("12 dict begin\n")
-	b.WriteString("begincmap\n")
-	b.WriteString("/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n")
-	b.WriteString("/CMapName /Adobe-Identity-UCS def\n")
-	b.WriteString("/CMapType 2 def\n")
-	b.WriteString("1 begincodespacerange\n")
-	b.WriteString("<0000> <FFFF>\n")
-	b.WriteString("endcodespacerange\n")
-
-	// Sort glyph IDs for deterministic output.
-	gids := make([]uint16, 0, len(glyphToUni))
-	for gid := range glyphToUni {
-		gids = append(gids, gid)
-	}
-	sortUint16Asc(gids)
-
-	for i := 0; i < len(gids); i += 100 {
-		end := i + 100
-		if end > len(gids) {
-			end = len(gids)
-		}
-		fmt.Fprintf(&b, "%d beginbfchar\n", end-i)
-		for _, g := range gids[i:end] {
-			fmt.Fprintf(&b, "<%04X> <%04X>\n", g, glyphToUni[g])
-		}
-		b.WriteString("endbfchar\n")
-	}
-
-	b.WriteString("endcmap\n")
-	b.WriteString("CMapName currentdict /CMap defineresource pop\n")
-	b.WriteString("end\n")
-	b.WriteString("end\n")
-
-	body := b.String()
-	compressed := flateAlways([]byte(body))
+	compressed := flateAlways(buildIdentityHToUnicodeCMap(m))
 	id := ow.allocID()
 	ow.writeStreamObject(id, fmt.Sprintf(
 		"/Length %d /Filter /FlateDecode",
 		len(compressed),
 	), compressed)
 	return id
-}
-
-// sortUint16Asc sorts xs ascending in place. Standalone to keep the
-// pdf package out of the sort dependency for one tiny call site.
-func sortUint16Asc(xs []uint16) {
-	for i := 1; i < len(xs); i++ {
-		for j := i; j > 0 && xs[j-1] > xs[j]; j-- {
-			xs[j-1], xs[j] = xs[j], xs[j-1]
-		}
-	}
 }

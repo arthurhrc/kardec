@@ -65,7 +65,7 @@ func (e Engine) placeTable(cur *pageCursor, flush func(), tbl kardec.Table, head
 // horizontal extent. Called before cell text emission so the renderer
 // paints the rectangle under the glyphs.
 func emitRowShading(cur *pageCursor, x, y, width, height float64, color kardec.Color) {
-	cur.items = append(cur.items, PlacedItem{
+	cur.add(PlacedItem{
 		X: kardec.Pt(x),
 		Y: kardec.Pt(y),
 		Rect: &PlacedRect{
@@ -79,7 +79,7 @@ func emitRowShading(cur *pageCursor, x, y, width, height float64, color kardec.C
 // emitHorizontalLine paints a 1-pt-tall rectangle simulating a thin
 // horizontal rule. Width is the line's horizontal extent.
 func emitHorizontalLine(cur *pageCursor, x, y, width float64) {
-	cur.items = append(cur.items, PlacedItem{
+	cur.add(PlacedItem{
 		X: kardec.Pt(x),
 		Y: kardec.Pt(y),
 		Rect: &PlacedRect{
@@ -93,7 +93,7 @@ func emitHorizontalLine(cur *pageCursor, x, y, width float64) {
 // emitVerticalLine paints a 1-pt-wide rectangle simulating a thin
 // vertical rule. Height is the line's vertical extent.
 func emitVerticalLine(cur *pageCursor, x, y, height float64) {
-	cur.items = append(cur.items, PlacedItem{
+	cur.add(PlacedItem{
 		X: kardec.Pt(x),
 		Y: kardec.Pt(y),
 		Rect: &PlacedRect{
@@ -118,6 +118,9 @@ func (t *tableLayout) planRow(rowIdx int) []rowCellPlan {
 	style := t.styleFor(rowIdx)
 	plan := planRowCells(row, t.cols, t.widths)
 	for i := range plan {
+		if i >= len(row.Cells) {
+			break
+		}
 		tokens := shapeRuns(row.Cells[i].Runs, t.fonts, style, kardec.Pt(style.sizePt), style.color, nil)
 		plan[i].lines = t.engine.breakLines(tokens, plan[i].width)
 	}
@@ -290,9 +293,17 @@ func (t *tableLayout) emitRow(plan []rowCellPlan, rowIdx int, height float64) {
 		cur.curColIdx = i
 		col := mergedColumn(t.cols, p.colStart, p.span)
 		y := rowTop
+		if len(p.lines) == 0 {
+			// Nothing to draw, but the cell still exists: a table whose
+			// rows differ in length is unreadable to a screen reader.
+			cur.add(PlacedItem{
+				X: kardec.Pt(cur.x0 + p.x), Y: kardec.Pt(y),
+				TableID: cur.curTableID, RowIdx: rowIdx, ColIdx: i, ColSpan: p.span,
+			})
+		}
 		for _, ln := range p.lines {
 			h, baseline := lineBox(ln, style)
-			emitTableCellLine(cur, ln, col, cur.x0+p.x, p.width, y+baseline)
+			emitTableCellLine(cur, ln, col, p.span, cur.x0+p.x, p.width, y+baseline)
 			y += h
 		}
 	}
@@ -344,6 +355,11 @@ func planRowCells(row kardec.Row, cols []kardec.Column, widths []float64) []rowC
 		xCursor += w
 		colIdx += span
 	}
+	// Rows with fewer cells than columns end in empty cells.
+	for ; colIdx < len(cols); colIdx++ {
+		plan = append(plan, rowCellPlan{colStart: colIdx, span: 1, x: xCursor, width: widths[colIdx]})
+		xCursor += widths[colIdx]
+	}
 	return plan
 }
 
@@ -369,7 +385,7 @@ func mergedColumn(cols []kardec.Column, colStart, span int) kardec.Column {
 // (justified table cells look awkward and rarely match user intent).
 // AlignDecimal aligns the integer-part / fractional-part split of
 // numeric content on a fixed pivot inside the cell.
-func emitTableCellLine(cur *pageCursor, ln line, col kardec.Column, cellX, cellWidth, baselineY float64) {
+func emitTableCellLine(cur *pageCursor, ln line, col kardec.Column, span int, cellX, cellWidth, baselineY float64) {
 	extra := cellWidth - ln.width
 	if extra < 0 {
 		extra = 0
@@ -389,7 +405,7 @@ func emitTableCellLine(cur *pageCursor, ln line, col kardec.Column, cellX, cellW
 			x += t.width
 			continue
 		}
-		cur.items = append(cur.items, PlacedItem{
+		cur.add(PlacedItem{
 			X:       kardec.Pt(x),
 			Y:       kardec.Pt(baselineY),
 			Text:    t.text,
@@ -401,6 +417,7 @@ func emitTableCellLine(cur *pageCursor, ln line, col kardec.Column, cellX, cellW
 			TableID: cur.curTableID,
 			RowIdx:  cur.curRowIdx,
 			ColIdx:  cur.curColIdx,
+			ColSpan: span,
 		})
 		emitDecorations(cur, t, x, baselineY)
 		cur.recordFootnoteRef(t.footnoteRef)

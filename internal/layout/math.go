@@ -74,7 +74,7 @@ func (e Engine) placeMath(cur *pageCursor, flush func(), doc *kardec.Document, m
 // text baseline (not the top edge) at the supplied Y.
 func emitMathBox(cur *pageCursor, box mathlayout.Box, originX, originY float64, color kardec.Color) {
 	for _, g := range box.Glyphs {
-		cur.items = append(cur.items, PlacedItem{
+		cur.add(PlacedItem{
 			X:      kardec.Pt(originX + g.X),
 			Y:      kardec.Pt(originY + g.Y + g.Ascent),
 			Text:   string(g.Rune),
@@ -88,7 +88,7 @@ func emitMathBox(cur *pageCursor, box mathlayout.Box, originX, originY float64, 
 		emitMathBox(cur, child, originX+child.X, originY+child.Y, color)
 	}
 	for _, rule := range box.Rules {
-		cur.items = append(cur.items, PlacedItem{
+		cur.add(PlacedItem{
 			X: kardec.Pt(originX + rule.X),
 			Y: kardec.Pt(originY + rule.Y),
 			Rect: &PlacedRect{

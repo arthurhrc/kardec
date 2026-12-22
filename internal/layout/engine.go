@@ -223,6 +223,7 @@ func stampSectionChromeRuns(
 	tokens chromeTokens,
 ) {
 	cur := startPage(sec.Setup)
+	cur.curRole = BlockRoleArtifact
 	cur.items = page.Items
 	emitSectionChrome(cur, header, footer, style, fonts, tokens)
 	page.Items = cur.items
@@ -263,6 +264,12 @@ type pageCursor struct {
 	// PlacedItem they emit so the writer can wrap each role's
 	// items in their own marked-content sequence.
 	curRole BlockRole
+
+	// curAlt is the text alternative of the block being placed, and
+	// blockID its identity: consecutive paragraphs share a role but
+	// must stay separate for assistive technology.
+	curAlt  string
+	blockID int
 
 	// curTableID / curRowIdx / curColIdx: current table-nesting
 	// markers. placeTable sets curTableID per table; placeTableRow
@@ -346,6 +353,16 @@ func (c *pageCursor) advanceColumn() bool {
 	return true
 }
 
+// add appends an item, tagging it with the block being placed.
+func (c *pageCursor) add(it PlacedItem) {
+	if it.Role == "" {
+		it.Role = c.curRole
+	}
+	it.Alt = c.curAlt
+	it.BlockID = c.blockID
+	c.items = append(c.items, it)
+}
+
 // shift moves the left edge by delta until it is shifted back.
 func (c *pageCursor) shift(delta float64) {
 	c.indent += delta
@@ -369,7 +386,7 @@ func (c *pageCursor) closeColumn() {
 func (c *pageCursor) newPage() {
 	next := startPage(c.setup)
 	next.notes = c.notes
-	next.curRole = c.curRole
+	next.curRole, next.curAlt, next.blockID = c.curRole, c.curAlt, c.blockID
 	next.curTableID, next.curRowIdx, next.curColIdx = c.curTableID, c.curRowIdx, c.curColIdx
 	next.nextTableID = c.nextTableID
 	next.shift(c.indent)
@@ -603,10 +620,11 @@ func (e Engine) placeBlock(
 	fonts FontProvider,
 	pages *[]Page,
 ) error {
+	cur.curRole, cur.curAlt = BlockRoleP, ""
+	cur.blockID++
 	switch v := b.(type) {
 	case kardec.Paragraph:
 		style := styleFromKardec(doc.ResolveBlockStyle(v))
-		cur.curRole = BlockRoleP
 		return e.placeTextBlock(cur, flush, doc, v.Runs(), style, fonts)
 	case kardec.Heading:
 		style := styleFromKardec(doc.ResolveBlockStyle(v))
@@ -632,9 +650,10 @@ func (e Engine) placeBlock(
 		e.placeTable(cur, flush, v, headerStyle, cellStyle, fonts)
 		return nil
 	case kardec.Image:
-		cur.curRole = BlockRoleFigure
+		cur.curRole, cur.curAlt = BlockRoleFigure, v.AltText()
 		return e.placeImage(cur, flush, v)
 	case kardec.Math:
+		cur.curRole, cur.curAlt = BlockRoleFormula, v.Source()
 		mathStyle := styleFromKardec(doc.ResolveStyle(kardec.StyleDefault))
 		return e.placeMath(cur, flush, doc, v, mathStyle)
 	case kardec.List:
@@ -686,7 +705,7 @@ func placeStub(cur *pageCursor, flush func(), b kardec.Block, fonts FontProvider
 		flush()
 	}
 	font := fonts.Resolve("", false, true)
-	cur.items = append(cur.items, PlacedItem{
+	cur.add(PlacedItem{
 		X:     kardec.Pt(cur.x0),
 		Y:     kardec.Pt(cur.cursorY),
 		Text:  label,

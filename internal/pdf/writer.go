@@ -18,6 +18,10 @@ type Writer struct {
 	Clock func() time.Time
 }
 
+// producer identifies the library in /Info and in the XMP metadata, which
+// PDF/A requires to agree.
+const producer = "Kardec"
+
 // pdfHeader is emitted verbatim at byte 0 of every output. The four
 // high-bit bytes after the version comment are the standard "binary file"
 // hint that prevents naive ASCII-mode FTP from corrupting the file
@@ -137,6 +141,8 @@ func (wr Writer) Write(w io.Writer, doc Document) error {
 	// by the page and only list those in /Resources — keeps the dict
 	// small for docs with many fonts or many images.
 	pageIDs := make([]int, 0, len(doc.Pages))
+	pageAnnots := make([][]annotRef, len(doc.Pages))
+	nextKey := len(doc.Pages) // ParentTree keys: pages first, then annotations
 	for pageIdx, p := range doc.Pages {
 		usedFonts := pageFonts(p, handles)
 		usedImages := pageImages(p, imageHandles)
@@ -167,7 +173,9 @@ func (wr Writer) Write(w io.Writer, doc Document) error {
 		}
 		ow.writeStreamObject(streamID, dict, data)
 
-		annotIDs := emitLinkAnnots(ow, p)
+		annots := emitLinkAnnots(ow, p, doc.Tagged && len(p.StructBlocks) > 0, nextKey)
+		pageAnnots[pageIdx] = annots
+		nextKey += len(annots)
 		pageBody := fmt.Sprintf(
 			"<< /Type /Page /Parent %s /MediaBox [0 0 %.4f %.4f] "+
 				"/Resources %s /Contents %s%s",
@@ -175,7 +183,7 @@ func (wr Writer) Write(w io.Writer, doc Document) error {
 			p.Width, p.Height,
 			resourcesDict(usedFonts, usedImages, wmAlphaName, wmAlphaID),
 			ref(streamID),
-			renderAnnotsArray(annotIDs),
+			renderAnnotsArray(annots),
 		)
 		if doc.Tagged {
 			// /StructParents is an integer key into the
@@ -216,8 +224,10 @@ func (wr Writer) Write(w io.Writer, doc Document) error {
 	// so the catalog can reference it.
 	metadataID := 0
 	outputIntentsID := 0
+	if doc.PDFA || doc.Tagged {
+		metadataID = emitXMPMetadata(ow, doc, now)
+	}
 	if doc.PDFA {
-		metadataID = emitPDFAMetadata(ow, doc, now)
 		outputIntentsID = emitOutputIntent(ow, doc)
 	}
 
@@ -225,7 +235,7 @@ func (wr Writer) Write(w io.Writer, doc Document) error {
 	// catalog so the catalog can reference the StructTreeRoot.
 	structTreeRootID := 0
 	if doc.Tagged {
-		structTreeRootID = emitStructTree(ow, pageIDs, doc.Pages, pageBlockElemIDs)
+		structTreeRootID = emitStructTree(ow, pageIDs, doc.Pages, pageBlockElemIDs, pageAnnots)
 	}
 
 	// Catalog last among the structural objects — it points at /Pages
@@ -246,6 +256,9 @@ func (wr Writer) Write(w io.Writer, doc Document) error {
 	}
 	if structTreeRootID > 0 {
 		catalogBody += fmt.Sprintf(" /StructTreeRoot %s /MarkInfo << /Marked true >>", ref(structTreeRootID))
+		if doc.Title != "" {
+			catalogBody += " /ViewerPreferences << /DisplayDocTitle true >>"
+		}
 	}
 	if doc.Lang != "" {
 		catalogBody += fmt.Sprintf(" /Lang %s", ow.textString(catalogID, doc.Lang))
@@ -331,7 +344,11 @@ func pageImages(p Page, all []*imageHandle) []*imageHandle {
 	}
 	seen := make(map[int]bool, len(all))
 	var used []*imageHandle
-	for _, im := range p.Images {
+	draws := p.Images
+	if p.Background != nil {
+		draws = append([]ImageDraw{*p.Background}, draws...)
+	}
+	for _, im := range draws {
 		if im.ImageID < 0 || im.ImageID >= len(all) {
 			continue
 		}
@@ -362,7 +379,7 @@ func buildInfoDict(ow *objectWriter, doc Document, now time.Time, objNum int) st
 	if doc.Keywords != "" {
 		fmt.Fprintf(&buf, " /Keywords %s", ow.textString(objNum, doc.Keywords))
 	}
-	fmt.Fprintf(&buf, " /Producer %s", ow.textString(objNum, "Kardec PDF Writer v0.1"))
+	fmt.Fprintf(&buf, " /Producer %s", ow.textString(objNum, producer))
 	fmt.Fprintf(&buf, " /Creator %s", ow.textString(objNum, "Kardec"))
 	// PDF date format: D:YYYYMMDDHHmmSSOHH'mm — see PDF 7.9.4. The 'Z'
 	// timezone form (UTC) keeps the value comparable across machines;

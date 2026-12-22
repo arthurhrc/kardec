@@ -48,8 +48,9 @@ func wrapMarkedContent(raw []byte, role string, mcid int) []byte {
 // hierarchies and cross-page /Sect groupings appear as real
 // container elements in the PDF — what strict PDF/UA-1 validators
 // (veraPDF, PAC) expect.
-func emitStructTree(ow *objectWriter, pageIDs []int, pages []Page, pageBlockElemIDs [][]int) int {
+func emitStructTree(ow *objectWriter, pageIDs []int, pages []Page, pageBlockElemIDs [][]int, pageAnnots [][]annotRef) int {
 	rootID := ow.allocID()
+	annotElem := map[int]int{} // annotation object -> its Link element
 	parentTreeID := ow.allocID()
 
 	// Walk every page's block tree, assigning IDs in pre-order so
@@ -67,6 +68,8 @@ func emitStructTree(ow *objectWriter, pageIDs []int, pages []Page, pageBlockElem
 			elemCursor: 0,
 			leafMCID:   0,
 			ow:         ow,
+			annots:     pageAnnots[pageIdx],
+			annotElem:  annotElem,
 		}
 		// Determine the parent of every top-level page block —
 		// each is parented to the StructTreeRoot.
@@ -119,6 +122,15 @@ func emitStructTree(ow *objectWriter, pageIDs []int, pages []Page, pageBlockElem
 		arr.WriteString("]")
 		fmt.Fprintf(&nums, "%d %s", pageIdx, arr.String())
 	}
+	keys := len(pageBlockElemIDs)
+	for _, annots := range pageAnnots {
+		for _, a := range annots {
+			keys++
+			if elem, ok := annotElem[a.id]; ok {
+				fmt.Fprintf(&nums, " %d %s", a.key, ref(elem))
+			}
+		}
+	}
 	nums.WriteString("]")
 	ow.writeObject(parentTreeID, fmt.Sprintf("<< /Nums %s >>", nums.String()))
 
@@ -127,23 +139,17 @@ func emitStructTree(ow *objectWriter, pageIDs []int, pages []Page, pageBlockElem
 	// top-level blocks. ParentTreeNextKey is len(pages).
 	var kids bytes.Buffer
 	kids.WriteString("[")
-	totalTop := 0
 	for pageIdx, blockIDs := range pageBlockElemIDs {
-		// Emit refs to top-level elements only — the first
-		// `len(StructBlocks)` IDs in pre-order, since
-		// emitStructElemTree assigns IDs in DFS / pre-order and
-		// top-level blocks are at depth 0. For lite-mode,
-		// blockIDs[0] is the synthetic P.
-		topCount := len(pages[pageIdx].StructBlocks)
-		if topCount == 0 {
-			topCount = 1
+		next := 0 // pre-order position of the next top-level element
+		top := pages[pageIdx].StructBlocks
+		if len(top) == 0 {
+			top = []StructBlock{{}}
 		}
-		for k := 0; k < topCount && k < len(blockIDs); k++ {
-			if totalTop > 0 {
-				kids.WriteByte(' ')
+		for _, b := range top {
+			if next < len(blockIDs) {
+				kids.WriteString(" " + ref(blockIDs[next]))
 			}
-			kids.WriteString(ref(blockIDs[k]))
-			totalTop++
+			next += countBlocksInTree(b)
 		}
 	}
 	kids.WriteString("]")
@@ -151,7 +157,7 @@ func emitStructTree(ow *objectWriter, pageIDs []int, pages []Page, pageBlockElem
 		"<< /Type /StructTreeRoot /K %s /ParentTree %s /ParentTreeNextKey %d >>",
 		kids.String(),
 		ref(parentTreeID),
-		len(pageBlockElemIDs),
+		keys,
 	)
 	ow.writeObject(rootID, rootBody)
 	return rootID
@@ -166,6 +172,27 @@ type emitCtx struct {
 	elemCursor int // next index into elemIDs to consume
 	leafMCID   int // next MCID to assign to a leaf
 	ow         *objectWriter
+	annots     []annotRef
+	annotElem  map[int]int
+}
+
+// attributes returns the optional entries of b's structure element.
+func (ctx *emitCtx) attributes(id int, b StructBlock) string {
+	out := ""
+	if b.Alt != "" {
+		out += " /Alt " + ctx.ow.textString(id, b.Alt)
+	}
+	table := ""
+	if b.Role == "TH" {
+		table += " /Scope /Column"
+	}
+	if b.ColSpan > 1 {
+		table += fmt.Sprintf(" /ColSpan %d", b.ColSpan)
+	}
+	if table != "" {
+		out += " /A << /O /Table" + table + " >>"
+	}
+	return out
 }
 
 // emitStructElemTree recursively emits one StructElem per block in
@@ -198,9 +225,16 @@ func emitStructElemTree(ctx *emitCtx, b StructBlock, parentRef string) int {
 		// Leaf: own one MCID. Use it and advance.
 		mcid := ctx.leafMCID
 		ctx.leafMCID++
+		kids := fmt.Sprint(mcid)
+		for _, a := range ctx.annots {
+			if b.Link > 0 && a.link == b.Link {
+				kids += fmt.Sprintf(" << /Type /OBJR /Obj %s /Pg %s >>", ref(a.id), ctx.pageRef)
+				ctx.annotElem[a.id] = myID
+			}
+		}
 		ctx.ow.writeObject(myID, fmt.Sprintf(
-			"<< /Type /StructElem /S /%s /P %s /Pg %s /K [%d] >>",
-			role, parentRef, ctx.pageRef, mcid,
+			"<< /Type /StructElem /S /%s /P %s /Pg %s /K [%s]%s >>",
+			role, parentRef, ctx.pageRef, kids, ctx.attributes(myID, b),
 		))
 		return myID
 	}
@@ -224,8 +258,8 @@ func emitStructElemTree(ctx *emitCtx, b StructBlock, parentRef string) int {
 	}
 	kBuf.WriteString("]")
 	ctx.ow.writeObject(myID, fmt.Sprintf(
-		"<< /Type /StructElem /S /%s /P %s /Pg %s /K %s >>",
-		role, parentRef, ctx.pageRef, kBuf.String(),
+		"<< /Type /StructElem /S /%s /P %s /Pg %s /K %s%s >>",
+		role, parentRef, ctx.pageRef, kBuf.String(), ctx.attributes(myID, b),
 	))
 	return myID
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/arthurhrc/kardec/internal/sfnt"
 )
@@ -193,25 +194,30 @@ func buildIdentityHToUnicodeCMap(m *sfnt.Font) []byte {
 	b.WriteString("/CMapType 2 def\n")
 	b.WriteString("1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n")
 
-	type pair struct {
-		gid uint16
-		cp  uint32
-	}
-	pairs := make([]pair, 0, len(m.CmapUnicode))
+	// Several codepoints can share a glyph (space and no-break space);
+	// the lowest one wins, so the output does not depend on map order.
+	unicode := make(map[uint16]uint32, len(m.CmapUnicode))
 	for cp, gid := range m.CmapUnicode {
-		pairs = append(pairs, pair{gid: gid, cp: cp})
+		if old, ok := unicode[gid]; !ok || cp < old {
+			unicode[gid] = cp
+		}
 	}
-	sort.Slice(pairs, func(i, j int) bool { return pairs[i].gid < pairs[j].gid })
+	gids := make([]int, 0, len(unicode))
+	for gid := range unicode {
+		gids = append(gids, int(gid))
+	}
+	sort.Ints(gids)
 
 	// Chunk in batches of 100 (PDF 1.7 §9.10.3 limit).
-	for i := 0; i < len(pairs); i += 100 {
-		end := i + 100
-		if end > len(pairs) {
-			end = len(pairs)
-		}
-		fmt.Fprintf(&b, "%d beginbfchar\n", end-i)
-		for _, p := range pairs[i:end] {
-			fmt.Fprintf(&b, "<%04X> <%04X>\n", p.gid, p.cp)
+	for i := 0; i < len(gids); i += 100 {
+		batch := gids[i:min(i+100, len(gids))]
+		fmt.Fprintf(&b, "%d beginbfchar\n", len(batch))
+		for _, gid := range batch {
+			fmt.Fprintf(&b, "<%04X> <", gid)
+			for _, u := range utf16.Encode([]rune{rune(unicode[uint16(gid)])}) {
+				fmt.Fprintf(&b, "%04X", u)
+			}
+			b.WriteString(">\n")
 		}
 		b.WriteString("endbfchar\n")
 	}

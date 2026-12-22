@@ -40,9 +40,7 @@ func TestPDFAWithICCProfileEmitsOutputIntent(t *testing.T) {
 	}
 }
 
-func TestPDFAWithoutICCProfileSkipsOutputIntent(t *testing.T) {
-	// Lite PDF/A: markers without OutputIntent. Acrobat accepts;
-	// veraPDF flags as non-conformant. Backward-compat path.
+func TestPDFAUsesBuiltinProfileByDefault(t *testing.T) {
 	doc := kardec.New(kardec.PageA4, kardec.MarginsNormal).
 		EnablePDFA().
 		Paragraph(kardec.Text("body"))
@@ -51,12 +49,10 @@ func TestPDFAWithoutICCProfileSkipsOutputIntent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Bytes: %v", err)
 	}
-	if bytes.Contains(out, []byte("/OutputIntents")) {
-		t.Errorf("OutputIntents leaked into a doc without ICC profile")
-	}
-	// Markers should still be there.
-	if !bytes.Contains(out, []byte("<pdfaid:part>2</pdfaid:part>")) {
-		t.Errorf("PDF/A markers missing from lite output")
+	for _, want := range []string{"/OutputIntents", "acsp", "sRGB IEC61966-2.1"} {
+		if !bytes.Contains(out, []byte(want)) {
+			t.Errorf("missing %q: PDF/A needs an output intent", want)
+		}
 	}
 }
 
