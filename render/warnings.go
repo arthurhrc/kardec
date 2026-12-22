@@ -63,7 +63,7 @@ func warnInaccessible(d *kardec.Document, pages []layout.Page) {
 	if d.Title() == "" {
 		d.AddWarning("tagged document has no title: PDF/UA requires one, see SetTitle")
 	}
-	if lang, _ := d.Tagged(); lang == "" {
+	if d.Language() == "" {
 		d.AddWarning("tagged document has no language: PDF/UA requires one, see SetTagged")
 	}
 	for _, p := range pages {

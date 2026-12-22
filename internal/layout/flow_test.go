@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/arthurhrc/kardec"
 )
@@ -383,6 +384,76 @@ func TestTextDoesNotTouchTheRuleAbove(t *testing.T) {
 	for _, r := range pages[0].Items {
 		if r.Rect != nil && it.Y.Points()-asc < r.Y.Points()+r.Rect.Thickness.Points() {
 			t.Errorf("text top %.1f crosses the rule at %.1f", it.Y.Points()-asc, r.Y.Points())
+		}
+	}
+}
+
+func TestCellPadding(t *testing.T) {
+	place := func(configure func(*kardec.TableBuilder)) (PlacedItem, []PlacedItem) {
+		doc := newA5()
+		tb := doc.Table().Columns(kardec.Col("a"))
+		configure(tb)
+		tb.Row("X").Row("Y").Build()
+		pages := mustLayout(t, doc)
+		_, x := locate(t, pages, "X")
+		return x, pages[0].Items
+	}
+	plain, _ := place(func(*kardec.TableBuilder) {})
+	bordered, _ := place(func(b *kardec.TableBuilder) { b.Borders(kardec.TableBordersAll) })
+	custom, _ := place(func(b *kardec.TableBuilder) {
+		b.Borders(kardec.TableBordersAll).CellPadding(kardec.Pt(10), kardec.Pt(7))
+	})
+	if bordered.X != plain.X+4 || bordered.Y != plain.Y+2 {
+		t.Errorf("default padding moves text by (%v, %v), want (4, 2)", bordered.X-plain.X, bordered.Y-plain.Y)
+	}
+	if custom.X != plain.X+10 || custom.Y != plain.Y+7 {
+		t.Errorf("custom padding moves text by (%v, %v), want (10, 7)", custom.X-plain.X, custom.Y-plain.Y)
+	}
+}
+
+func TestFootnoteMarkerIsSuperscript(t *testing.T) {
+	doc := newA5()
+	doc.Paragraph(kardec.Text("word"), doc.FootnoteWith("†", kardec.Text("note")))
+	pages := mustLayout(t, doc)
+	_, word := locate(t, pages, "word")
+	_, mark := locate(t, pages, "†")
+	if mark.Size >= word.Size || mark.Y >= word.Y {
+		t.Errorf("marker is %vpt at %v, text is %vpt at %v", mark.Size, mark.Y, word.Size, word.Y)
+	}
+}
+
+func TestHyphenationFollowsTheLanguage(t *testing.T) {
+	if got := hyphenBreakPoints("desenvolvimento", "pt-BR"); len(got) < 4 {
+		t.Errorf("pt-BR breaks %v, want one per syllable or so", got)
+	}
+	for _, lang := range []string{"en", "pt", "es", "fr", "de", ""} {
+		for _, word := range []string{"ação", "coração", "constituição", "İİİİİİİİ", "naïveté"} {
+			for _, b := range hyphenBreakPoints(word, lang) {
+				if !utf8.ValidString(word[:b]) {
+					t.Errorf("%s: break at %d splits a letter of %q", lang, b, word)
+				}
+			}
+		}
+	}
+}
+
+// No line may be wider than its column, whatever the text and the width.
+func TestLinesNeverExceedTheColumn(t *testing.T) {
+	runs := []kardec.Run{
+		kardec.Text("calls, so only the decorative band from SetBackgroundImage shows, "),
+		kardec.Bold("internationalisation"), kardec.Text(". See https://example.com/a/very/long/path?x=1 "),
+		kardec.Text("Constituição  中文中文中文中文"),
+	}
+	for _, alg := range []LineBreakAlgorithm{LineBreakFirstFit, LineBreakOptimal} {
+		e := Engine{Algorithm: alg, Language: "en"}
+		// The widest character of the test font takes 15pt.
+		for width := 15.5; width < 500; width += 1.7 {
+			tokens := shapeRuns(runs, uniformFontProvider{}, blockStyle{}, kardec.Pt(10), kardec.ColorBlack, nil)
+			for _, ln := range e.breakLines(tokens, width) {
+				if ln.width > width+0.01 || math.Abs(ln.width-tokensWidth(ln.tokens)) > 0.01 {
+					t.Fatalf("algorithm %d, width %.1f: line is %.1f wide, its tokens %.1f", alg, width, ln.width, tokensWidth(ln.tokens))
+				}
+			}
 		}
 	}
 }

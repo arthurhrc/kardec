@@ -24,6 +24,27 @@ func (d *Document) SetTagged(lang string) *Document {
 	return d
 }
 
+// SetLanguage declares the document's language as a BCP-47 code (e.g.
+// "en", "pt-BR"). It is written to the PDF and selects the hyphenation
+// patterns: English, Portuguese, Spanish and French are bundled, and other
+// languages use the English ones. SetTagged sets it too.
+func (d *Document) SetLanguage(lang string) *Document {
+	if d.err != nil {
+		return d
+	}
+	d.language = lang
+	return d
+}
+
+// Language returns the code given to SetLanguage or, failing that, to
+// SetTagged.
+func (d *Document) Language() string {
+	if d.language != "" {
+		return d.language
+	}
+	return d.taggedLang
+}
+
 // DisableTagging removes any prior SetTagged opt-in. Convenience for
 // the rare callers that build documents through a templating layer
 // that conditionally tags.

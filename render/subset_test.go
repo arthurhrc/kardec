@@ -5,6 +5,9 @@ import (
 	"time"
 
 	"github.com/arthurhrc/kardec"
+	"github.com/arthurhrc/kardec/internal/layout"
+	"github.com/arthurhrc/kardec/internal/pdf"
+	"github.com/arthurhrc/kardec/internal/typography"
 )
 
 func TestSubsetFontsShrinksRenderedPDF(t *testing.T) {
@@ -13,6 +16,8 @@ func TestSubsetFontsShrinksRenderedPDF(t *testing.T) {
 			SetCreationDate(time.Date(2026, 5, 8, 12, 0, 0, 0, time.UTC))
 		if subset {
 			doc.EnableFontSubsetting()
+		} else {
+			doc.DisableFontSubsetting()
 		}
 		doc.Heading(1, kardec.Text("Hello, Kardec")).
 			Paragraph(
@@ -38,11 +43,35 @@ func TestSubsetFontsShrinksRenderedPDF(t *testing.T) {
 	}
 }
 
-func TestSubsetFontsOffByDefault(t *testing.T) {
-	doc := kardec.New(kardec.PageA4, kardec.MarginsNormal).
-		Paragraph(kardec.Text("body"))
-	if doc.FontSubsetEnabled() {
-		t.Errorf("subsetFonts must be off by default")
+func TestSubsetFontsOnByDefault(t *testing.T) {
+	doc := kardec.New(kardec.PageA4, kardec.MarginsNormal).Heading(1, kardec.Text("Oi"))
+	if !doc.FontSubsetEnabled() {
+		t.Error("subsetting should be on by default")
+	}
+	// One bold face with three glyphs; the whole file used to be 237 KB.
+	if n := len(mustBytes(t, doc)); n > 20_000 {
+		t.Errorf("a two-letter document takes %d bytes", n)
+	}
+}
+
+func TestSubsetKeepsWatermarkGlyphs(t *testing.T) {
+	doc := kardec.New(kardec.PageA4, kardec.MarginsNormal).SetWatermark("XYZ")
+	doc.Paragraph(kardec.Text("a"))
+	registry := typography.NewRegistry()
+	if err := typography.LoadBuiltinFonts(registry); err != nil {
+		t.Fatal(err)
+	}
+	pages, err := layout.Layout(doc, newLayoutFontProvider(registry))
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, index, err := buildPDFModel(pages, registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applyFontSubset(model.Fonts, pages, index, &pdf.Watermark{Text: "XYZ"})
+	if got := len(model.Fonts[0].KeepGIDs); got != 5 { // .notdef a X Y Z
+		t.Errorf("subset keeps %d glyphs, want 5", got)
 	}
 }
 

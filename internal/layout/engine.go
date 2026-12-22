@@ -12,8 +12,11 @@ import (
 // the zero value (LineBreakFirstFit) keeps the legacy first-fit
 // behaviour with hyphenation; LineBreakOptimal switches to the
 // Knuth-Plass DP optimum-fit breaker.
+//
+// Language selects the hyphenation patterns, as a BCP-47 code.
 type Engine struct {
 	Algorithm LineBreakAlgorithm
+	Language  string
 }
 
 // LineBreakAlgorithm selects the paragraph line-breaking strategy.
@@ -74,7 +77,7 @@ func (e Engine) breakLines(tokens []token, available float64) []line {
 		if i < len(tokens) && !tokens[i].hardBreak {
 			continue
 		}
-		lines := algorithm(splitOversized(tokens[start:i], available), available)
+		lines := algorithm(tokens[start:i], available, e.Language)
 		if i < len(tokens) {
 			if len(lines) == 0 {
 				lines = []line{{}} // blank line

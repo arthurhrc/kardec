@@ -53,9 +53,15 @@ func main() {
 		SetTitle("Mínimo").SetTagged("pt-BR").EnablePDFA().
 		Heading(1, kardec.Text("Olá"))))
 
-	save("encrypted.pdf", render(everything().SetTagged("pt-BR").SetEncryption(kardec.EncryptionOptions{
-		UserPassword: "user", OwnerPassword: "owner", Permissions: kardec.ReadOnlyPermissions(),
-	})))
+	for name, algorithm := range map[string]kardec.EncryptionAlgorithm{
+		"encrypted-128.pdf": kardec.EncryptAES128,
+		"encrypted-256.pdf": kardec.EncryptAES256,
+	} {
+		save(name, render(everything().SetTagged("pt-BR").SetEncryption(kardec.EncryptionOptions{
+			UserPassword: "user", OwnerPassword: "owner",
+			Permissions: kardec.ReadOnlyPermissions(), Algorithm: algorithm,
+		})))
+	}
 
 	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	check(err)
@@ -123,7 +129,7 @@ func everything() *kardec.Document {
 	}
 	table.RowCells(kardec.SpanCell(2, kardec.Text("Total")), kardec.NewCell(kardec.Link("fonte", "https://example.com")))
 	table.Row("Linha incompleta")
-	table.Row("Linha alta", strings.Repeat("palavra ", 600), "x")
+	table.Row("Linha alta", strings.Repeat("item42 ", 600), "x")
 	table.Build()
 	doc.Anchor("fim")
 	doc.Paragraph(kardec.Text("Fim."))

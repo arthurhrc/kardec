@@ -60,20 +60,17 @@ func (wr Writer) Write(w io.Writer, doc Document) error {
 
 	ow := newObjectWriter()
 
-	// Set up Standard Security Handler (V=4 / R=4 / AES-128) when
+	// Set up the Standard Security Handler (AES-128 or AES-256) when
 	// the caller asked for it. Streams are then encrypted on the
 	// fly inside writeStreamObject; the /Encrypt indirect-object
 	// is emitted before any stream objects so the trailer's
 	// /Encrypt entry has its target ID resolved.
 	encryptID := 0
 	if doc.Encryption != nil {
-		idABytes := decodeHexID(idA)
-		oHash := computeOwnerHash(doc.Encryption.UserPwd, doc.Encryption.OwnerPwd)
-		fileKey := computeEncryptionKey(doc.Encryption.UserPwd, oHash, doc.Encryption.Permissions, idABytes)
-		uHash := computeUserHash(fileKey, idABytes)
-		ow.fileKey = fileKey
+		var dict string
+		ow.fileKey, dict = setUpEncryption(*doc.Encryption, decodeHexID(idA))
 		encryptID = ow.allocID()
-		ow.writeObject(encryptID, buildEncryptDict(oHash, uHash, doc.Encryption.Permissions))
+		ow.writeObject(encryptID, dict)
 	}
 
 	// Allocate the catalog and pages-tree IDs up front because /Catalog
@@ -259,6 +256,10 @@ func (wr Writer) Write(w io.Writer, doc Document) error {
 		if doc.Title != "" {
 			catalogBody += " /ViewerPreferences << /DisplayDocTitle true >>"
 		}
+	}
+	if doc.Encryption != nil && doc.Encryption.AES256 {
+		// The scheme postdates PDF 1.7 and is declared as an extension.
+		catalogBody += " /Extensions << /ADBE << /BaseVersion /1.7 /ExtensionLevel 8 >> >>"
 	}
 	if doc.Lang != "" {
 		catalogBody += fmt.Sprintf(" /Lang %s", ow.textString(catalogID, doc.Lang))

@@ -174,7 +174,7 @@ func emitLine(cur *pageCursor, ln line, style blockStyle, isLastLine bool) {
 		}
 		cur.add(PlacedItem{
 			X:     kardec.Pt(x),
-			Y:     kardec.Pt(baselineY),
+			Y:     kardec.Pt(baselineY - t.risePt),
 			Text:  t.text,
 			Font:  t.font,
 			Size:  kardec.Pt(t.sizePt),
@@ -219,7 +219,7 @@ func emitJustifiedLine(cur *pageCursor, ln line, available, baselineY float64) {
 		}
 		cur.add(PlacedItem{
 			X:     kardec.Pt(x),
-			Y:     kardec.Pt(baselineY),
+			Y:     kardec.Pt(baselineY - t.risePt),
 			Text:  t.text,
 			Font:  t.font,
 			Size:  kardec.Pt(t.sizePt),

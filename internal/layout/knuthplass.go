@@ -8,7 +8,8 @@ import "math"
 // Tokens are mapped to the classic box / glue / penalty model:
 //
 //   - non-whitespace token  → box of fixed width
-//   - whitespace token      → glue with stretch and shrink
+//   - whitespace token      → glue that can stretch but not shrink, because
+//     justification only ever widens spaces
 //   - end of stream         → forced breakpoint
 //
 // A dynamic-programming sweep finds the breakpoint sequence that
@@ -25,7 +26,7 @@ import "math"
 // existing tryHyphenate path still applies. v0.18.x will weave
 // hyphen penalties into the DP frontier so optimal mode can break
 // inside long words too.
-func breakLinesOptimal(tokens []token, available float64) []line {
+func breakLinesOptimal(tokens []token, available float64, lang string) []line {
 	n := len(tokens)
 	if n == 0 {
 		return nil
@@ -35,30 +36,26 @@ func breakLinesOptimal(tokens []token, available float64) []line {
 	// hyphenation fallback that may rescue these inputs; defer.
 	for _, t := range tokens {
 		if !t.isSpace && t.width > available {
-			return breakLines(tokens, available)
+			return breakLines(tokens, available, lang)
 		}
 	}
 
 	const (
 		stretchFactor = 1.0  // glue.stretch = width × this
-		shrinkFactor  = 0.33 // glue.shrink  = width × this
 		maxRatio      = 1.0  // reject lines stretched more than 100 %
 		linePenalty   = 10.0 // demerit baseline → (badness + this)²
 		hugeDemerits  = 1e18
 	)
 
-	// Cumulative width / stretch / shrink up to (exclusive) index i.
+	// Cumulative width / stretch up to (exclusive) index i.
 	cumW := make([]float64, n+1)
 	cumY := make([]float64, n+1)
-	cumZ := make([]float64, n+1)
 	for i, t := range tokens {
 		cumW[i+1] = cumW[i] + t.width
 		if t.isSpace {
 			cumY[i+1] = cumY[i] + t.width*stretchFactor
-			cumZ[i+1] = cumZ[i] + t.width*shrinkFactor
 		} else {
 			cumY[i+1] = cumY[i]
-			cumZ[i+1] = cumZ[i]
 		}
 	}
 
@@ -117,26 +114,17 @@ func breakLinesOptimal(tokens []token, available float64) []line {
 			}
 			w := cumW[endTrim] - cumW[start]
 			y := cumY[endTrim] - cumY[start]
-			z := cumZ[endTrim] - cumZ[start]
 
 			diff := available - w
-			var ratio float64
-			switch {
-			case diff > 0:
+			if diff < -1e-6 {
+				continue // too wide
+			}
+			ratio := 0.0
+			if diff > 0 {
+				ratio = math.Inf(1)
 				if y > 0 {
 					ratio = diff / y
-				} else {
-					ratio = math.Inf(1)
 				}
-			case diff < 0:
-				if z > 0 {
-					ratio = diff / z
-				} else {
-					ratio = math.Inf(-1)
-				}
-			}
-			if ratio < -1 {
-				continue
 			}
 			if !forced && ratio > maxRatio {
 				continue
@@ -158,7 +146,7 @@ func breakLinesOptimal(tokens []token, available float64) []line {
 	// budget cannot cover unusually long unbreakable boxes (defended
 	// against above) or when the available width is degenerate.
 	if bestDemerits[len(breaks)-1] >= hugeDemerits/2 {
-		return breakLines(tokens, available)
+		return breakLines(tokens, available, lang)
 	}
 
 	// Trace back: collect the chosen breakpoint indices in order.

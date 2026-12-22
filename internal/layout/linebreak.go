@@ -3,6 +3,7 @@ package layout
 import (
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/arthurhrc/kardec"
 	mathast "github.com/arthurhrc/kardec/internal/math"
@@ -25,8 +26,9 @@ type token struct {
 	color         kardec.Color
 	ascentPt      float64
 	descentPt     float64
-	link          string // copied from the originating Run; empty when plain
-	footnoteRef   int    // 1-based footnote number; 0 when not a footnote marker
+	risePt        float64 // baseline shift upwards (superscripts)
+	link          string  // copied from the originating Run; empty when plain
+	footnoteRef   int     // 1-based footnote number; 0 when not a footnote marker
 	underline     bool
 	strikethrough bool
 	// mathBox carries the laid-out inline-math expression for tokens
@@ -68,6 +70,11 @@ func shapeRuns(runs []kardec.Run, fonts FontProvider, style blockStyle, defaultS
 		if v, ok := r.SizeOverride(); ok {
 			size = float64(v)
 		}
+		rise := 0.0
+		if r.FootnoteRef() > 0 {
+			rise = 0.35 * size
+			size *= 0.65
+		}
 		color := defaultColor
 		if v, ok := r.ColorOverride(); ok {
 			color = v
@@ -82,8 +89,9 @@ func shapeRuns(runs []kardec.Run, fonts FontProvider, style blockStyle, defaultS
 				font:          font,
 				sizePt:        size,
 				color:         color,
-				ascentPt:      asc,
-				descentPt:     desc,
+				ascentPt:      asc + rise,
+				descentPt:     max(desc-rise, 0),
+				risePt:        rise,
 				link:          r.Link(),
 				footnoteRef:   r.FootnoteRef(),
 				underline:     r.Underline(),
@@ -216,55 +224,35 @@ func splitKeepingSpaces(s string) []string {
 
 func isSpaceByte(b byte) bool { return b == ' ' || b == '\t' || b == '\n' }
 
-// splitOversized cuts words wider than a whole line into pieces that
-// fit, so a long URL or code wraps instead of running off the page.
-// Ordinary words are left for the breaker, which hyphenates them.
-func splitOversized(tokens []token, available float64) []token {
-	var out []token
-	for i, t := range tokens {
-		if t.isSpace || t.mathBox != nil || t.width <= available || available <= 0 || len(hyphenBreakPoints(t.text)) > 0 {
-			if out != nil {
-				out = append(out, t)
-			}
-			continue
+// cutToken splits t after as many characters as fit in available, and at
+// least one. It is the last resort for words with no hyphenation point,
+// such as a long URL, which would otherwise run off the page.
+func cutToken(t token, available float64) (head, tail token) {
+	head, tail = t, t
+	end, width := 0, 0.0
+	for pos, r := range t.text {
+		w, _, _ := t.font.Measure(string(r), t.sizePt)
+		if end > 0 && width+w > available {
+			head.text, head.width = t.text[:end], width
+			tail.text, tail.width = t.text[end:], t.width-width
+			return head, tail
 		}
-		if out == nil {
-			out = append(make([]token, 0, len(tokens)+1), tokens[:i]...)
-		}
-		for t.text != "" {
-			end, width := 0, 0.0
-			for pos, r := range t.text {
-				w, _, _ := t.font.Measure(string(r), t.sizePt)
-				if end > 0 && width+w > available {
-					break
-				}
-				width += w
-				end = pos + len(string(r))
-			}
-			if end > len(t.text) { // invalid UTF-8 re-encodes longer
-				end = len(t.text)
-			}
-			piece := t
-			piece.text, piece.width = t.text[:end], width
-			out = append(out, piece)
-			t.text = t.text[end:]
-		}
+		width += w
+		end = pos + utf8.RuneLen(r)
 	}
-	if out == nil {
-		return tokens
-	}
-	return out
+	tail.text, tail.width = "", 0
+	return head, tail
 }
 
 // tryHyphenate looks for a word break that lets a prefix of t.text
 // (plus a trailing hyphen) fit within remaining points. Returns the
 // head token (with the hyphen appended) and the tail token (the
 // remainder of the word) when a viable split exists.
-func tryHyphenate(t token, remaining float64) (token, token, bool) {
+func tryHyphenate(t token, remaining float64, lang string) (token, token, bool) {
 	if t.isSpace || t.text == "" || remaining <= 0 {
 		return token{}, token{}, false
 	}
-	breaks := hyphenBreakPoints(t.text)
+	breaks := hyphenBreakPoints(t.text, lang)
 	if len(breaks) == 0 {
 		return token{}, token{}, false
 	}
@@ -340,7 +328,7 @@ type line struct {
 // at the start of a fresh line is dropped; whitespace at the end of a line
 // is dropped from the width total (so justification has the correct gap
 // budget) but kept for downstream inspection if needed.
-func breakLines(tokens []token, available float64) []line {
+func breakLines(tokens []token, available float64, lang string) []line {
 	var lines []line
 	var cur line
 
@@ -374,24 +362,14 @@ func breakLines(tokens []token, available float64) []line {
 			// Skip leading whitespace on a fresh line.
 			continue
 		}
-		if !t.isSpace && cur.width+t.width > available {
-			// Try hyphenation before forcing the whole word onto a
-			// new line. If a prefix + soft hyphen fits in the
-			// remaining width — including when the line is empty
-			// and the word would otherwise overflow on its own —
-			// emit it, flush, and continue with the suffix. When
-			// the line already carries tokens, fall back to flush
-			// even if hyphenation declines, preserving the greedy
-			// "fit at least one token per line" invariant.
-			remaining := available - cur.width
-			if remaining <= 0 {
-				remaining = available
-			}
-			if head, tail, ok := tryHyphenate(t, remaining); ok {
+		for !t.isSpace && cur.width+t.width > available {
+			if head, tail, ok := tryHyphenate(t, available-cur.width, lang); ok {
 				pushToken(head)
 				flush()
 				t = tail
-			} else if len(cur.tokens) > 0 {
+				continue
+			}
+			if len(cur.tokens) > 0 {
 				carry := unfinishedWord(cur.tokens, available-t.width)
 				if len(carry) > 0 {
 					cur.tokens = cur.tokens[:len(cur.tokens)-len(carry)]
@@ -401,7 +379,19 @@ func breakLines(tokens []token, available float64) []line {
 				for _, c := range carry {
 					pushToken(c)
 				}
+				continue
 			}
+			// Alone on the line and still too wide.
+			if t.mathBox != nil || t.font == nil || available <= 0 {
+				break
+			}
+			head, tail := cutToken(t, available)
+			if tail.text == "" {
+				break
+			}
+			pushToken(head)
+			flush()
+			t = tail
 		}
 		pushToken(t)
 	}

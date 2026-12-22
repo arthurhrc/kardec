@@ -8,10 +8,23 @@ type encryptionConfig struct {
 	UserPwd     string
 	OwnerPwd    string
 	Permissions int32
+	Algorithm   EncryptionAlgorithm
 }
 
+// EncryptionAlgorithm selects the cipher of an encrypted document.
+type EncryptionAlgorithm uint8
+
+const (
+	// EncryptAES128 opens in every reader since Acrobat 7. The format
+	// derives its keys with MD5, so the password must be a strong one.
+	EncryptAES128 EncryptionAlgorithm = iota
+	// EncryptAES256 is the PDF 2.0 scheme, much harder to attack by
+	// guessing passwords. It needs Acrobat X or a reader of that era.
+	EncryptAES256
+)
+
 // EncryptionOptions configures the PDF Standard Security Handler
-// (V=4 / R=4 / AES-128). Pass to Document.SetEncryption to opt in.
+// (AES-128 or AES-256). Pass to Document.SetEncryption to opt in.
 //
 // UserPassword is what readers must supply to OPEN the document.
 // An empty user password produces a "permissions-only" PDF anyone
@@ -30,6 +43,7 @@ type EncryptionOptions struct {
 	UserPassword  string
 	OwnerPassword string
 	Permissions   Permissions
+	Algorithm     EncryptionAlgorithm
 }
 
 // Permissions enumerates the standard-security-handler permission
@@ -70,7 +84,7 @@ func ReadOnlyPermissions() Permissions {
 
 // SetEncryption opts the document into the PDF Standard Security
 // Handler. The renderer wraps every stream payload (content
-// streams, font data, image data, ToUnicode CMaps) in AES-128-CBC
+// streams, font data, image data, ToUnicode CMaps) in AES-CBC
 // with a per-object key derived from the supplied passwords +
 // permissions + document /ID.
 //
@@ -92,6 +106,7 @@ func (d *Document) SetEncryption(opts EncryptionOptions) *Document {
 		UserPwd:     opts.UserPassword,
 		OwnerPwd:    opts.OwnerPassword,
 		Permissions: permissionBits(opts.Permissions),
+		Algorithm:   opts.Algorithm,
 	}
 	return d
 }
@@ -139,6 +154,7 @@ func (d *Document) Encryption() (EncryptionOptions, bool) {
 		UserPassword:  d.encryption.UserPwd,
 		OwnerPassword: d.encryption.OwnerPwd,
 		Permissions:   permissionsFromBits(d.encryption.Permissions),
+		Algorithm:     d.encryption.Algorithm,
 	}, true
 }
 

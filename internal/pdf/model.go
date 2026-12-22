@@ -86,6 +86,7 @@ type Encryption struct {
 	UserPwd     string
 	OwnerPwd    string
 	Permissions int32
+	AES256      bool // V=5 / R=6 instead of V=4 / R=4
 }
 
 // Permission bits for the standard security handler /P entry.

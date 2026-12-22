@@ -40,6 +40,7 @@ type Table struct {
 	borderStyle         TableBorderStyle
 	headerShading       *Color // non-nil paints a background rectangle behind row 0
 	alternateRowShading *Color // non-nil paints behind every other body row (1, 3, 5, ...)
+	paddingH, paddingV  Length
 }
 
 // blockKind implements Block. The layout engine dispatches on this kind
@@ -82,6 +83,9 @@ func (t Table) AlternateRowShading() (Color, bool) {
 	}
 	return *t.alternateRowShading, true
 }
+
+// CellPadding returns the space between the edges of a cell and its text.
+func (t Table) CellPadding() (horizontal, vertical Length) { return t.paddingH, t.paddingV }
 
 // Column describes a single table column: its visible header, target
 // width and horizontal alignment for the contained cells.
@@ -168,6 +172,7 @@ type TableBuilder struct {
 	borderStyle         TableBorderStyle
 	headerShading       *Color
 	alternateRowShading *Color
+	padding             *[2]Length
 	label               string
 }
 
@@ -213,6 +218,14 @@ func (b *TableBuilder) HeaderShading(c Color) *TableBuilder {
 func (b *TableBuilder) AlternateRowShading(c Color) *TableBuilder {
 	color := c
 	b.alternateRowShading = &color
+	return b
+}
+
+// CellPadding sets the space between the edges of every cell and its text.
+// By default, tables with borders or shading use 4pt at the sides and 2pt
+// above and below, and plain tables use none.
+func (b *TableBuilder) CellPadding(horizontal, vertical Length) *TableBuilder {
+	b.padding = &[2]Length{max(horizontal, 0), max(vertical, 0)}
 	return b
 }
 
@@ -283,6 +296,12 @@ func (b *TableBuilder) Build() *Document {
 		borderStyle:         b.borderStyle,
 		headerShading:       b.headerShading,
 		alternateRowShading: b.alternateRowShading,
+	}
+	switch {
+	case b.padding != nil:
+		tbl.paddingH, tbl.paddingV = b.padding[0], b.padding[1]
+	case b.borderStyle != TableBordersNone || b.headerShading != nil || b.alternateRowShading != nil:
+		tbl.paddingH, tbl.paddingV = Pt(4), Pt(2)
 	}
 	if b.label != "" {
 		b.doc.registerTableLabel(b.label)

@@ -33,6 +33,9 @@ func BreakPoints(word, lang string) []int {
 	if breaks := liangBreakPoints(lower, lang); len(breaks) > 0 {
 		return dedupAndPrune(breaks, len(word))
 	}
+	if lang != "en" {
+		return nil // the rules below describe English
+	}
 	candidates := afterPrefixes(lower)
 	candidates = append(candidates, vcCcvSplits(lower)...)
 	return dedupAndPrune(candidates, len(word))

@@ -15,5 +15,8 @@ func Layout(doc *kardec.Document, fonts FontProvider) ([]Page, error) {
 	if doc != nil && doc.LineBreakAlgorithm() == kardec.LineBreakOptimal {
 		eng.Algorithm = LineBreakOptimal
 	}
+	if doc != nil {
+		eng.Language = doc.Language()
+	}
 	return eng.Layout(doc, fonts)
 }
