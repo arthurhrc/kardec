@@ -8,7 +8,7 @@ and a sed-style codemod hint where one applies.
 The `// Deprecated:` doc-comment on each forwarder also points at the
 new name; gopls surfaces the migration target in your editor.
 
-## Unreleased — after v1.0.0
+## v1.1.0
 
 Nothing to rename: code written for v1.0.0 compiles unchanged. The output
 does change; see "Changed output" in [CHANGELOG.md](CHANGELOG.md). To keep
