@@ -2,6 +2,7 @@ package layout
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/arthurhrc/kardec"
 )
@@ -60,15 +61,30 @@ func headingRoleFor(level int) BlockRole {
 	}
 }
 
-// breakLines dispatches paragraph line-break to the algorithm
-// currently configured on the engine. Centralising the switch here
-// keeps placeTextBlock and table layout unaware of the breaker
-// choice.
+// breakLines breaks tokens into lines no wider than available, using the
+// configured algorithm for the text between forced breaks.
 func (e Engine) breakLines(tokens []token, available float64) []line {
+	algorithm := breakLines
 	if e.Algorithm == LineBreakOptimal {
-		return breakLinesOptimal(tokens, available)
+		algorithm = breakLinesOptimal
 	}
-	return breakLines(tokens, available)
+	var out []line
+	start := 0
+	for i := 0; i <= len(tokens); i++ {
+		if i < len(tokens) && !tokens[i].hardBreak {
+			continue
+		}
+		lines := algorithm(splitOversized(tokens[start:i], available), available)
+		if i < len(tokens) {
+			if len(lines) == 0 {
+				lines = []line{{}} // blank line
+			}
+			lines[len(lines)-1].forced = true
+		}
+		out = append(out, lines...)
+		start = i + 1
+	}
+	return out
 }
 
 // Layout walks the document and returns the laid-out pages. Errors are
@@ -84,6 +100,13 @@ func (e Engine) Layout(doc *kardec.Document, fonts FontProvider) ([]Page, error)
 	}
 	if err := doc.Err(); err != nil {
 		return nil, err
+	}
+
+	// {{date}} follows the pinned creation date, keeping output
+	// reproducible.
+	date, ok := doc.CreationDate()
+	if !ok {
+		date = time.Now()
 	}
 
 	var pages []Page
@@ -108,18 +131,10 @@ func (e Engine) Layout(doc *kardec.Document, fonts FontProvider) ([]Page, error)
 			chromeStyle := styleFromKardec(doc.ResolveStyle(kardec.StyleHeader))
 			for i := range secPages {
 				h, f := chromeForPage(sec, i)
-				stampSectionChromeRuns(&secPages[i], sec, h, f, chromeStyle, fonts, secIdx+1, len(pages)+i+1)
+				stampSectionChromeRuns(&secPages[i], sec, h, f, chromeStyle, fonts, chromeTokens{
+					page: len(pages) + i + 1, section: secIdx + 1, date: date,
+				})
 			}
-		}
-		// Stamp footnotes for any page whose body referenced one.
-		// Resolved against doc.Footnotes by matching number.
-		footnoteStyle := styleFromKardec(doc.ResolveStyle(kardec.StyleFooter))
-		for i := range secPages {
-			if len(secPages[i].FootnoteRefs) == 0 {
-				continue
-			}
-			refs := resolveFootnoteRefs(doc.Footnotes(), secPages[i].FootnoteRefs)
-			stampFootnotes(&secPages[i], sec, refs, footnoteStyle, fonts)
 		}
 		pages = append(pages, secPages...)
 	}
@@ -147,39 +162,6 @@ func patchTOCsAcrossSections(pages []Page, doc *kardec.Document) {
 			patchTOCPlaceholders(pages, doc, toc.MaxLevel())
 		}
 	}
-}
-
-// resolveFootnoteRefs maps the per-page footnote numbers back to the
-// matching FootnoteRef structs from the document. Numbers that do
-// not correspond to any registered footnote (a defensive guard, not
-// expected during normal flow) are skipped silently.
-func resolveFootnoteRefs(all []kardec.FootnoteRef, numbers []int) []kardec.FootnoteRef {
-	out := make([]kardec.FootnoteRef, 0, len(numbers))
-	for _, n := range numbers {
-		for _, ref := range all {
-			if ref.Number() == n {
-				out = append(out, ref)
-				break
-			}
-		}
-	}
-	return out
-}
-
-// stampFootnotes paints the footnote chrome onto a laid-out page,
-// reusing the same pageCursor reconstruction trick as the header/
-// footer post-pass.
-func stampFootnotes(
-	page *Page,
-	sec *kardec.Section,
-	refs []kardec.FootnoteRef,
-	style blockStyle,
-	fonts FontProvider,
-) {
-	cur := startPage(sec.Setup)
-	cur.items = page.Items
-	emitFootnotesForPage(cur, refs, style, fonts)
-	page.Items = cur.items
 }
 
 // sectionHasAnyChrome reports whether the section carries any
@@ -238,11 +220,11 @@ func stampSectionChromeRuns(
 	header, footer []kardec.Run,
 	style blockStyle,
 	fonts FontProvider,
-	sectionNumber, pageNumber int,
+	tokens chromeTokens,
 ) {
 	cur := startPage(sec.Setup)
 	cur.items = page.Items
-	emitSectionChrome(cur, header, footer, style, fonts, pageNumber, sectionNumber)
+	emitSectionChrome(cur, header, footer, style, fonts, tokens)
 	page.Items = cur.items
 }
 
@@ -262,6 +244,18 @@ type pageCursor struct {
 	x0, y0       float64 // top-left of the active column
 	x1, y1       float64 // bottom-right of the active column
 	cursorY      float64 // current Y position, top-left origin
+
+	// indent is the horizontal offset nested content (list items) adds
+	// to the column's left edge. It is part of x0, and kept separately
+	// so it survives column and page breaks.
+	indent float64
+
+	// notes measures and draws footnotes; nil disables them. columnRefs
+	// lists the notes referenced from the active column and noteHeight
+	// the space reserved for them at its bottom.
+	notes      *footnotes
+	columnRefs []int
+	noteHeight float64
 
 	// curRole is the PDF/UA role of the block currently being
 	// placed. placeBlock sets it before dispatching to the
@@ -343,11 +337,43 @@ func (c *pageCursor) advanceColumn() bool {
 	if c.columnIdx+1 >= c.columns {
 		return false
 	}
+	c.closeColumn()
 	c.columnIdx++
-	c.x0 = c.pageX0 + float64(c.columnIdx)*(c.columnWidth+c.columnGap)
-	c.x1 = c.x0 + c.columnWidth
+	left := c.pageX0 + float64(c.columnIdx)*(c.columnWidth+c.columnGap)
+	c.x0 = left + c.indent
+	c.x1 = left + c.columnWidth
 	c.cursorY = c.y0
 	return true
+}
+
+// shift moves the left edge by delta until it is shifted back.
+func (c *pageCursor) shift(delta float64) {
+	c.indent += delta
+	c.x0 += delta
+}
+
+// atTop reports whether nothing has been placed in the active column.
+func (c *pageCursor) atTop() bool { return c.cursorY <= c.y0 }
+
+// closeColumn draws the footnotes referenced from the active column.
+func (c *pageCursor) closeColumn() {
+	if len(c.columnRefs) > 0 {
+		c.notes.emit(c)
+	}
+	c.columnRefs, c.noteHeight = nil, 0
+}
+
+// newPage replaces the cursor with one for a fresh page, keeping the
+// state of the block being placed: a table, list or paragraph that
+// continues must keep its identity and its indentation.
+func (c *pageCursor) newPage() {
+	next := startPage(c.setup)
+	next.notes = c.notes
+	next.curRole = c.curRole
+	next.curTableID, next.curRowIdx, next.curColIdx = c.curTableID, c.curRowIdx, c.curColIdx
+	next.nextTableID = c.nextTableID
+	next.shift(c.indent)
+	*c = *next
 }
 
 // pageDimensions returns the (width, height) of a page after applying the
@@ -367,13 +393,14 @@ func pageDimensions(setup kardec.PageSetup) (float64, float64) {
 func (c *pageCursor) availableWidth() float64 { return c.x1 - c.x0 }
 
 // remainingHeight returns the vertical extent (in pt) still free below the
-// cursor.
-func (c *pageCursor) remainingHeight() float64 { return c.y1 - c.cursorY }
+// cursor, above the space reserved for footnotes.
+func (c *pageCursor) remainingHeight() float64 { return c.y1 - c.noteHeight - c.cursorY }
 
 // finish converts the cursor into a Page value. Width/Height capture
 // the orientation-applied dimensions so renderers don't need to look
 // at Setup.Orientation themselves.
 func (c *pageCursor) finish() Page {
+	c.closeColumn()
 	w, h := pageDimensions(c.setup)
 	return Page{
 		Size:         c.setup.Size,
@@ -386,20 +413,45 @@ func (c *pageCursor) finish() Page {
 	}
 }
 
-// recordFootnoteRef registers a 1-based footnote number against the
-// current page, deduplicating against earlier appearances on the
-// same page (a footnote marker may shape into multiple tokens but
-// should only show once at the bottom of the page).
+// recordFootnoteRef registers a footnote reference placed in the active
+// column and reserves room for the note. A note already on the page is
+// not repeated.
 func (c *pageCursor) recordFootnoteRef(n int) {
-	if n <= 0 {
+	if n <= 0 || containsInt(c.footnoteRefs, n) {
 		return
 	}
-	for _, existing := range c.footnoteRefs {
-		if existing == n {
-			return
+	c.noteHeight += c.noteCost([]int{n})
+	c.footnoteRefs = append(c.footnoteRefs, n)
+	if c.notes != nil {
+		c.columnRefs = append(c.columnRefs, n)
+	}
+}
+
+// noteCost returns the extra height the notes in refs would take from
+// the active column.
+func (c *pageCursor) noteCost(refs []int) float64 {
+	if c.notes == nil {
+		return 0
+	}
+	cost := 0.0
+	for i, n := range refs {
+		if n > 0 && !containsInt(c.footnoteRefs, n) && !containsInt(refs[:i], n) {
+			cost += c.notes.height(n, c.columnWidth)
 		}
 	}
-	c.footnoteRefs = append(c.footnoteRefs, n)
+	if cost > 0 && len(c.columnRefs) == 0 {
+		cost += c.notes.separatorHeight()
+	}
+	return cost
+}
+
+func containsInt(xs []int, x int) bool {
+	for _, v := range xs {
+		if v == x {
+			return true
+		}
+	}
+	return false
 }
 
 // headingTitle reconstructs the plain-text title of a Heading block by
@@ -426,9 +478,10 @@ func headingTitle(h kardec.Heading) string {
 func (e Engine) layoutSection(doc *kardec.Document, sec *kardec.Section, fonts FontProvider) ([]Page, error) {
 	var pages []Page
 	cur := startPage(sec.Setup)
+	cur.notes = newFootnotes(e, doc, fonts)
 	pageFlush := func() {
 		pages = append(pages, cur.finish())
-		*cur = *startPage(sec.Setup)
+		cur.newPage()
 	}
 	// Standard flush: advance to the next column when the current
 	// column ran out, otherwise finish the page and start fresh.
@@ -442,13 +495,91 @@ func (e Engine) layoutSection(doc *kardec.Document, sec *kardec.Section, fonts F
 		pageFlush()
 	}
 
-	for _, b := range sec.Blocks {
-		if err := e.placeBlock(cur, flush, pageFlush, doc, sec, b, fonts, &pages); err != nil {
+	for i := 0; i < len(sec.Blocks); {
+		style := blockFlow(doc, sec.Blocks[i])
+		if style.PageBreakBefore && (len(cur.items) > 0 || cur.columnIdx > 0) {
+			pageFlush()
+		}
+		// A block kept with the next one forms a group with it; a run of
+		// headings joins the first block after them.
+		n := 1
+		for ; style.KeepWithNext && i+n < len(sec.Blocks); n++ {
+			style = blockFlow(doc, sec.Blocks[i+n])
+			if style.PageBreakBefore {
+				break
+			}
+		}
+		if err := e.placeGroup(cur, flush, pageFlush, doc, sec, sec.Blocks[i:i+n], fonts, &pages); err != nil {
 			return nil, err
 		}
+		i += n
 	}
 	pages = append(pages, cur.finish())
 	return pages, nil
+}
+
+// blockFlow returns the resolved style of the blocks that carry
+// pagination flags, and a zero style for the others.
+func blockFlow(doc *kardec.Document, b kardec.Block) kardec.Style {
+	switch b.(type) {
+	case kardec.Paragraph, kardec.Heading:
+		return doc.ResolveBlockStyle(b)
+	}
+	return kardec.Style{}
+}
+
+// placeGroup places blocks that are each kept with their successor. If a
+// break would leave the leading blocks alone at the bottom of a column,
+// the whole group starts on the next one instead.
+func (e Engine) placeGroup(
+	cur *pageCursor,
+	flush func(),
+	pageFlush func(),
+	doc *kardec.Document,
+	sec *kardec.Section,
+	blocks []kardec.Block,
+	fonts FontProvider,
+	pages *[]Page,
+) error {
+	place := func(onBreak func(), blocks []kardec.Block) error {
+		for _, b := range blocks {
+			// Style.KeepTogether applies to a single block what
+			// Document.KeepTogether applies to a group.
+			if blockFlow(doc, b).KeepTogether {
+				b = kardec.NewKeepTogether(b)
+			}
+			if err := e.placeBlock(cur, onBreak, pageFlush, doc, sec, b, fonts, pages); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if len(blocks) == 1 || cur.atTop() {
+		return place(flush, blocks)
+	}
+
+	before, pageCount := *cur, len(*pages)
+	last := len(blocks) - 1
+	split := false
+	err := place(func() { split = true; flush() }, blocks[:last])
+	if err != nil {
+		return err
+	}
+	headPage, headColumn, headItems := len(*pages), cur.columnIdx, len(cur.items)
+	err = place(func() {
+		// Breaking right after the leading blocks strands them.
+		if len(*pages) == headPage && cur.columnIdx == headColumn && len(cur.items) == headItems {
+			split = true
+		}
+		flush()
+	}, blocks[last:])
+	if err != nil || !split {
+		return err
+	}
+	*cur = before
+	*pages = (*pages)[:pageCount]
+	flush()
+	return place(flush, blocks)
 }
 
 // placeBlock dispatches a single block onto the current page. Extracted
@@ -533,7 +664,7 @@ func (e Engine) placeBlock(
 		return nil
 	case kardec.Spacer:
 		advance := float64(v.Height)
-		if cur.cursorY+advance > cur.y1 {
+		if advance > cur.remainingHeight() {
 			flush()
 			return nil
 		}

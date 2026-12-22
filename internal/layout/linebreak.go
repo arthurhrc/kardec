@@ -1,6 +1,9 @@
 package layout
 
 import (
+	"regexp"
+	"strings"
+
 	"github.com/arthurhrc/kardec"
 	mathast "github.com/arthurhrc/kardec/internal/math"
 	"github.com/arthurhrc/kardec/internal/mathadapter"
@@ -11,10 +14,11 @@ import (
 // token is a single shaped fragment the line breaker treats as an atomic
 // unit: either a run of non-whitespace characters or a single whitespace
 // gap. Whitespace tokens are collapsed at line boundaries; non-whitespace
-// tokens are never split (no hyphenation in v0.1).
+// tokens are split only by hyphenation or when wider than a whole line.
 type token struct {
 	text          string
 	isSpace       bool
+	hardBreak     bool // newline in the source text; ends the line
 	width         float64
 	font          Font
 	sizePt        float64
@@ -69,10 +73,11 @@ func shapeRuns(runs []kardec.Run, fonts FontProvider, style blockStyle, defaultS
 			color = v
 		}
 		for _, piece := range splitKeepingSpaces(text) {
-			w, asc, desc := font.Measure(piece, size)
+			w, asc, desc := measurePiece(font, piece, size)
 			out = append(out, token{
 				text:          piece,
 				isSpace:       isAllSpace(piece),
+				hardBreak:     piece == "\n",
 				width:         w,
 				font:          font,
 				sizePt:        size,
@@ -148,30 +153,103 @@ func (*mathFontMarker) Measure(text string, sizePt float64) (float64, float64, f
 	return float64(len(text)) * sizePt * 0.5, sizePt * 0.7, sizePt * 0.2
 }
 
-// splitKeepingSpaces splits s into a slice of substrings where each entry
-// is either entirely whitespace or entirely non-whitespace. This keeps the
-// breaker's logic uniform: every gap between words is a discrete token
-// whose width can be discarded at line ends.
+// pagePlaceholder matches the markers replaced by a page number once
+// pagination is known.
+var pagePlaceholder = regexp.MustCompile(`\{\{(?:totalPages|refpage:[^}]*|tocpage:[^}]*)\}\}`)
+
+// placeholderDigits stands in for the page number when a placeholder is
+// measured; replaceText corrects the difference afterwards.
+const placeholderDigits = "00"
+
+// measurePiece measures a token as it will be drawn: whitespace control
+// characters advance like spaces and page placeholders like digits.
+func measurePiece(font Font, piece string, size float64) (w, asc, desc float64) {
+	switch {
+	case piece == "\n":
+		piece = " "
+	case strings.Contains(piece, "\t"):
+		piece = strings.ReplaceAll(piece, "\t", "    ")
+	case strings.Contains(piece, "{{"):
+		piece = pagePlaceholder.ReplaceAllString(piece, placeholderDigits)
+	}
+	return font.Measure(piece, size)
+}
+
+// splitKeepingSpaces splits s into substrings that are entirely
+// whitespace, entirely non-whitespace, or a single newline. This keeps
+// the breaker's logic uniform: every gap between words is a discrete
+// token whose width can be discarded at line ends. Page placeholders are
+// never split, even when a reference label contains spaces.
 func splitKeepingSpaces(s string) []string {
-	if s == "" {
-		return nil
-	}
+	s = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s)
 	var out []string
-	start := 0
-	prevSpace := isSpaceByte(s[0])
-	for i := 1; i < len(s); i++ {
-		curSpace := isSpaceByte(s[i])
-		if curSpace != prevSpace {
-			out = append(out, s[start:i])
-			start = i
-			prevSpace = curSpace
+	for len(s) > 0 {
+		end := 0
+		switch {
+		case s[0] == '\n':
+			end = 1
+		case isSpaceByte(s[0]):
+			for end < len(s) && s[end] != '\n' && isSpaceByte(s[end]) {
+				end++
+			}
+		default:
+			for end < len(s) && !isSpaceByte(s[end]) {
+				if s[end] == '{' {
+					if loc := pagePlaceholder.FindStringIndex(s[end:]); loc != nil && loc[0] == 0 {
+						end += loc[1]
+						continue
+					}
+				}
+				end++
+			}
 		}
+		out = append(out, s[:end])
+		s = s[end:]
 	}
-	out = append(out, s[start:])
 	return out
 }
 
-func isSpaceByte(b byte) bool { return b == ' ' || b == '\t' }
+func isSpaceByte(b byte) bool { return b == ' ' || b == '\t' || b == '\n' }
+
+// splitOversized cuts words wider than a whole line into pieces that
+// fit, so a long URL or code wraps instead of running off the page.
+// Ordinary words are left for the breaker, which hyphenates them.
+func splitOversized(tokens []token, available float64) []token {
+	var out []token
+	for i, t := range tokens {
+		if t.isSpace || t.mathBox != nil || t.width <= available || available <= 0 || len(hyphenBreakPoints(t.text)) > 0 {
+			if out != nil {
+				out = append(out, t)
+			}
+			continue
+		}
+		if out == nil {
+			out = append(make([]token, 0, len(tokens)+1), tokens[:i]...)
+		}
+		for t.text != "" {
+			end, width := 0, 0.0
+			for pos, r := range t.text {
+				w, _, _ := t.font.Measure(string(r), t.sizePt)
+				if end > 0 && width+w > available {
+					break
+				}
+				width += w
+				end = pos + len(string(r))
+			}
+			if end > len(t.text) { // invalid UTF-8 re-encodes longer
+				end = len(t.text)
+			}
+			piece := t
+			piece.text, piece.width = t.text[:end], width
+			out = append(out, piece)
+			t.text = t.text[end:]
+		}
+	}
+	if out == nil {
+		return tokens
+	}
+	return out
+}
 
 // tryHyphenate looks for a word break that lets a prefix of t.text
 // (plus a trailing hyphen) fit within remaining points. Returns the
@@ -250,6 +328,7 @@ type line struct {
 	width   float64 // sum of token widths after trailing-space strip
 	ascent  float64
 	descent float64
+	forced  bool // ended by a newline; never justified
 }
 
 // breakLines runs greedy line breaking against the token stream. Whitespace
@@ -308,11 +387,36 @@ func breakLines(tokens []token, available float64) []line {
 				flush()
 				t = tail
 			} else if len(cur.tokens) > 0 {
+				carry := unfinishedWord(cur.tokens, available-t.width)
+				if len(carry) > 0 {
+					cur.tokens = cur.tokens[:len(cur.tokens)-len(carry)]
+					cur.width -= tokensWidth(carry)
+				}
 				flush()
+				for _, c := range carry {
+					pushToken(c)
+				}
 			}
 		}
 		pushToken(t)
 	}
 	flush()
 	return lines
+}
+
+// unfinishedWord returns the tokens after the last space of a line. Two
+// adjacent runs, such as a bold word and the period after it, form one
+// word that must move to the next line together. It returns nil when the
+// word is alone on the line or too wide to move.
+func unfinishedWord(tokens []token, available float64) []token {
+	for i := len(tokens) - 1; i > 0; i-- {
+		if tokens[i].isSpace {
+			word := append([]token(nil), tokens[i+1:]...)
+			if tokensWidth(word) > available {
+				return nil
+			}
+			return word
+		}
+	}
+	return nil
 }

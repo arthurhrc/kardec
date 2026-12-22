@@ -111,7 +111,12 @@ func (m *latinModernMath) Measure(g MathGlyph, sizePt float64) float64 {
 }
 
 // AscentDescent implements MathFont. It returns the font-wide extents,
-// enough for sub/superscript placement against a uniform baseline.
-func (m *latinModernMath) AscentDescent(_ MathGlyph, sizePt float64) (float64, float64) {
+// enough for sub/superscript placement against a uniform baseline, except
+// for the radical: following TeX, that glyph hangs from just above the
+// baseline to almost one em below it.
+func (m *latinModernMath) AscentDescent(g MathGlyph, sizePt float64) (float64, float64) {
+	if g.Rune == '√' {
+		return 0.04 * sizePt, 0.96 * sizePt // bounding box in the font
+	}
 	return m.face.Ascent(sizePt), m.face.Descent(sizePt)
 }

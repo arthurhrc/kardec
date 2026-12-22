@@ -49,7 +49,7 @@ func layoutBigOpInline(b BigOp, font Font, sizePt float64) Box {
 
 	if hasSub {
 		sub := layoutNode(b.Lower(), font, scriptSize, false)
-		subTop := sizePt * subscriptDrop
+		subTop := sizePt*subscriptDrop - sub.Height
 		subBottom := subTop + sub.Height + sub.Depth
 		if subBottom > parent.Depth {
 			parent.Depth = subBottom
@@ -158,6 +158,7 @@ func layoutBigOpDisplay(b BigOp, font Font, sizePt float64) Box {
 			Y:      g.Y + opYShift,
 			Rune:   g.Rune,
 			SizePt: g.SizePt,
+			Ascent: g.Ascent,
 		})
 	}
 

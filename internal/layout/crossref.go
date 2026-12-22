@@ -24,7 +24,7 @@ func patchRefPagesAcrossSections(pages []Page) {
 			if !strings.Contains(text, kardec.RefPagePlaceholder) {
 				continue
 			}
-			pages[i].Items[j].Text = substituteRefPages(text, pageOf)
+			replaceText(pages[i].Items, j, substituteRefPages(text, pageOf))
 		}
 	}
 }

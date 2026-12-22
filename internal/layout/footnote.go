@@ -1,74 +1,102 @@
 package layout
 
-import (
-	"github.com/arthurhrc/kardec"
-)
+import "github.com/arthurhrc/kardec"
 
-// emitFootnotesForPage paints the footnote area at the bottom of the
-// page: a thin separator rule plus one line per footnote, ordered by
-// the page-collected refs.
-//
-// The chrome receives the same set of refs the layout engine accrued
-// while placing body text. Footnotes whose Run is split across page
-// boundaries land on the page where the marker first appeared,
-// matching common typographic practice.
-func emitFootnotesForPage(
-	cur *pageCursor,
-	refs []kardec.FootnoteRef,
-	style blockStyle,
-	fonts FontProvider,
-) {
-	if len(refs) == 0 {
-		return
+// footnotes lays out the notes at the bottom of a column. Body placement
+// asks it for the height of each note before accepting the line that
+// references it, so notes never overlap the text.
+type footnotes struct {
+	engine Engine
+	refs   map[int]kardec.FootnoteRef
+	style  blockStyle
+	fonts  FontProvider
+	lines  map[int][]line // per note, broken at width
+	width  float64
+}
+
+// newFootnotes returns nil when the document has no footnotes.
+func newFootnotes(e Engine, doc *kardec.Document, fonts FontProvider) *footnotes {
+	if len(doc.Footnotes()) == 0 {
+		return nil
 	}
-	// Reserve a small gap above the separator and below the body
-	// content. The separator itself is 30 % of the available width
-	// — enough to be visually distinct without claiming the whole
-	// margin.
-	gap := 0.5 * style.sizePt
-	separatorWidth := (cur.x1 - cur.x0) * 0.3
-	separatorY := cur.y1 - footnoteAreaHeight(refs, style) - gap
+	f := &footnotes{
+		engine: e,
+		refs:   map[int]kardec.FootnoteRef{},
+		style:  styleFromKardec(doc.ResolveStyle(kardec.StyleFooter)),
+		fonts:  fonts,
+	}
+	for _, r := range doc.Footnotes() {
+		f.refs[r.Number()] = r
+	}
+	return f
+}
+
+// broken returns note n broken into lines of the given width.
+func (f *footnotes) broken(n int, width float64) []line {
+	if f.lines == nil || f.width != width {
+		f.lines, f.width = map[int][]line{}, width
+	}
+	if ls, ok := f.lines[n]; ok {
+		return ls
+	}
+	ref, ok := f.refs[n]
+	if !ok {
+		return nil
+	}
+	runs := append([]kardec.Run{kardec.Bold(ref.Marker() + " ")}, ref.Body()...)
+	tokens := shapeRuns(runs, f.fonts, f.style, kardec.Pt(f.style.sizePt), f.style.color, nil)
+	f.lines[n] = f.engine.breakLines(tokens, width)
+	return f.lines[n]
+}
+
+func (f *footnotes) height(n int, width float64) float64 {
+	h := 0.0
+	for _, ln := range f.broken(n, width) {
+		lh, _ := lineBox(ln, f.style)
+		h += lh
+	}
+	return h
+}
+
+// separatorHeight is the space taken by the rule above the notes and the
+// gaps around it.
+func (f *footnotes) separatorHeight() float64 { return f.style.sizePt }
+
+// emit draws the separator and the notes referenced from the active
+// column, in reference order, flush with the bottom margin.
+func (f *footnotes) emit(cur *pageCursor) {
+	left := cur.x0 - cur.indent
+	y := cur.y1 - cur.noteHeight
 	cur.items = append(cur.items, PlacedItem{
-		X: kardec.Pt(cur.x0),
-		Y: kardec.Pt(separatorY),
+		X: kardec.Pt(left),
+		Y: kardec.Pt(y + f.separatorHeight()/2),
 		Rect: &PlacedRect{
-			Width:     kardec.Pt(separatorWidth),
+			Width:     kardec.Pt(cur.columnWidth * 0.3),
 			Thickness: kardec.Pt(0.4),
 			Color:     kardec.Color{R: 120, G: 120, B: 120},
 		},
 	})
-
-	y := separatorY + gap
-	for _, ref := range refs {
-		runs := append([]kardec.Run{kardec.Bold(ref.Marker() + " ")}, ref.Body()...)
-		tokens := shapeRuns(runs, fonts, style, kardec.Pt(style.sizePt), style.color, nil)
-		x := cur.x0
-		for _, t := range tokens {
-			if t.isSpace {
+	y += f.separatorHeight()
+	for _, n := range cur.columnRefs {
+		for _, ln := range f.broken(n, cur.columnWidth) {
+			height, baseline := lineBox(ln, f.style)
+			x := left
+			for _, t := range ln.tokens {
+				if !t.isSpace {
+					cur.items = append(cur.items, PlacedItem{
+						X:     kardec.Pt(x),
+						Y:     kardec.Pt(y + baseline),
+						Text:  t.text,
+						Font:  t.font,
+						Size:  kardec.Pt(t.sizePt),
+						Color: t.color,
+						Link:  t.link,
+					})
+					emitDecorations(cur, t, x, y+baseline)
+				}
 				x += t.width
-				continue
 			}
-			cur.items = append(cur.items, PlacedItem{
-				X:     kardec.Pt(x),
-				Y:     kardec.Pt(y),
-				Text:  t.text,
-				Font:  t.font,
-				Size:  kardec.Pt(t.sizePt),
-				Color: t.color,
-			})
-			x += t.width
+			y += height
 		}
-		y += style.sizePt * 1.2
 	}
-}
-
-// footnoteAreaHeight reports how much vertical space the footnote
-// chrome will consume on a page given the supplied refs and footnote
-// style. Used by the engine to shrink the body's available height.
-func footnoteAreaHeight(refs []kardec.FootnoteRef, style blockStyle) float64 {
-	if len(refs) == 0 {
-		return 0
-	}
-	const separatorAndPadding = 4.0 // separator + breathing space
-	return separatorAndPadding + float64(len(refs))*style.sizePt*1.2
 }

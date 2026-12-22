@@ -9,9 +9,9 @@ const (
 	// superscripts. TeX uses 0.7 for textstyle, which is what we adopt.
 	scriptScale = 0.70
 
-	// subscriptDrop is the distance the subscript's top edge sits below
+	// subscriptDrop is the distance the subscript's baseline sits below
 	// the parent's baseline, expressed as a fraction of the base size.
-	subscriptDrop = 0.30
+	subscriptDrop = 0.20
 
 	// superscriptShift is the distance the superscript's baseline sits
 	// above the parent's baseline, expressed as a fraction of the base
@@ -63,9 +63,9 @@ func layoutSubSup(s SubSup, font Font, sizePt float64, display bool) Box {
 		supTopOffset = supBaselineUp + sup.Height
 	}
 	if hasSub {
-		// Subscript top edge sits subscriptDrop × sizePt below the
-		// parent baseline. Bottom edge is that drop plus script depth.
-		subTop := sizePt * subscriptDrop
+		// Subscript baseline sits subscriptDrop × sizePt below the
+		// parent baseline.
+		subTop := sizePt*subscriptDrop - sub.Height
 		subBottom := subTop + sub.Height + sub.Depth
 		if subBottom > parentDepth {
 			parentDepth = subBottom
@@ -99,9 +99,7 @@ func layoutSubSup(s SubSup, font Font, sizePt float64, display bool) Box {
 	}
 	if hasSub {
 		sub.X = scriptX
-		// subTopOffset is measured downward from the parent baseline;
-		// the script's top edge is below the baseline, so its Y from
-		// the parent's top edge is parentHeight + subTopOffset.
+		// subTopOffset is measured downward from the parent baseline.
 		sub.Y = parentHeight + subTopOffset
 		parent.Children = append(parent.Children, sub)
 		w := scriptX + sub.Width

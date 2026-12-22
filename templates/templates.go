@@ -96,10 +96,10 @@ func Invoice(data InvoiceData) *kardec.Document {
 		doc.Heading(2, kardec.Text("Items"))
 		var subtotal float64
 		tb := doc.Table().Columns(
-			kardec.Col("Description", kardec.Width(60)),
-			kardec.Col("Qty", kardec.Width(15), kardec.WithAlignment(kardec.AlignRight)),
-			kardec.Col("Unit", kardec.Width(25), kardec.WithAlignment(kardec.AlignRight)),
-			kardec.Col("Total", kardec.Width(25), kardec.WithAlignment(kardec.AlignRight)),
+			kardec.Col("Description", kardec.Width(0.46)),
+			kardec.Col("Qty", kardec.Width(0.12), kardec.WithAlignment(kardec.AlignRight)),
+			kardec.Col("Unit", kardec.Width(0.21), kardec.WithAlignment(kardec.AlignRight)),
+			kardec.Col("Total", kardec.Width(0.21), kardec.WithAlignment(kardec.AlignRight)),
 		).RepeatHeader().Borders(kardec.TableBordersHorizontal)
 		// Header row.
 		tb.Row("Description", "Qty", "Unit", "Total")
@@ -235,7 +235,7 @@ func Report(data ReportData) *kardec.Document {
 	for _, sec := range data.Sections {
 		doc.Heading(1, kardec.Text(sec.Title))
 		for _, para := range strings.Split(sec.Body, "\n\n") {
-			para = strings.TrimSpace(para)
+			para = strings.Join(strings.Fields(para), " ")
 			if para == "" {
 				continue
 			}

@@ -20,14 +20,16 @@ func (e Engine) placeLeader(cur *pageCursor, flush func(), l kardec.Leader, styl
 	leftWidth := tokensWidth(leftTokens)
 	rightWidth := tokensWidth(rightTokens)
 
-	emitInlineTokens(cur, leftTokens, cur.x0, cur.cursorY)
-	emitInlineTokens(cur, rightTokens, cur.x0+available-rightWidth, cur.cursorY)
+	_, baseline := lineBox(line{tokens: append(append([]token(nil), leftTokens...), rightTokens...)}, style)
+	y := cur.cursorY + baseline
+	emitInlineTokens(cur, leftTokens, cur.x0, y)
+	emitInlineTokens(cur, rightTokens, cur.x0+available-rightWidth, y)
 
 	gap := style.sizePt * 0.5
 	dotStart := cur.x0 + leftWidth + gap
 	dotEnd := cur.x0 + available - rightWidth - gap
 	if dotEnd > dotStart {
-		emitDotLeader(cur, dotStart, cur.cursorY, dotEnd-dotStart, style)
+		emitDotLeader(cur, dotStart, y, dotEnd-dotStart, style)
 	}
 
 	cur.cursorY += lineHeight

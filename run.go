@@ -46,6 +46,10 @@ func WithUnderline(r Run) Run { r.underline = true; return r }
 // decoration set.
 func WithStrikethrough(r Run) Run { r.strikethrough = true; return r }
 
+// WithText returns a copy of r carrying s instead of its text, keeping
+// every style, link and decoration.
+func (r Run) WithText(s string) Run { r.text = s; return r }
+
 // Colored wraps a Run, attaching an explicit color override.
 func Colored(r Run, c Color) Run {
 	r.override.color = &c

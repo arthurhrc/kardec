@@ -1,27 +1,49 @@
 package layout
 
 import (
+	"math"
+
 	"github.com/arthurhrc/kardec"
 )
 
-// placeTable lays out a kardec.Table on the page. Each cell is line-broken
-// inside its column's width budget; the row height is the max breakLines
-// height across cells. When a row does not fit the remaining page space the
-// page is flushed and the row continues at the top of the next page; if
-// RepeatHeader is set, row 0 is reprinted before resuming.
+// tableLayout carries what every row of a table shares while it is
+// placed.
+type tableLayout struct {
+	engine      Engine
+	cur         *pageCursor
+	flush       func()
+	tbl         kardec.Table
+	cols        []kardec.Column
+	widths      []float64
+	totalWidth  float64
+	headerStyle blockStyle
+	cellStyle   blockStyle
+	fonts       FontProvider
+}
+
+// placeTable lays out a kardec.Table. Each cell is line-broken inside its
+// column; a row is as tall as its tallest cell. A row that does not fit
+// the space left moves to the next page, and one taller than a whole page
+// is split across pages. With RepeatHeader, row 0 is reprinted after
+// every break.
 //
-// Borders / shading / alternate-row coloring all opt-in via the matching
-// kardec.Table flags. They are emitted as PlacedItem.Rect entries before
-// the cell glyphs so the renderer paints them under the text.
+// Borders and shading are emitted before the glyphs so the renderer
+// paints them under the text.
 func (e Engine) placeTable(cur *pageCursor, flush func(), tbl kardec.Table, headerStyle, cellStyle blockStyle, fonts FontProvider) {
 	cols := tbl.Columns()
 	if len(cols) == 0 {
 		return
 	}
-	available := cur.availableWidth()
-	colWidths := computeColumnWidths(cols, available)
-
 	applySpaceBefore(cur, flush, cellStyle.spaceBeforePt)
+
+	t := &tableLayout{
+		engine: e, cur: cur, flush: flush, tbl: tbl, cols: cols,
+		widths:      computeColumnWidths(cols, cur.availableWidth()),
+		headerStyle: headerStyle, cellStyle: cellStyle, fonts: fonts,
+	}
+	for _, w := range t.widths {
+		t.totalWidth += w
+	}
 
 	// Tag every cell glyph with a fresh table ID so the render
 	// adapter can build a /Table > /TR > /TD/TH hierarchy for
@@ -29,12 +51,11 @@ func (e Engine) placeTable(cur *pageCursor, flush func(), tbl kardec.Table, head
 	cur.nextTableID++
 	prevTableID := cur.curTableID
 	cur.curTableID = cur.nextTableID
-	for rowIdx, row := range tbl.Rows() {
-		style := cellStyle
-		if rowIdx == 0 && tbl.RepeatHeader() {
-			style = headerStyle
-		}
-		e.placeTableRow(cur, flush, cols, colWidths, row, style, fonts, tbl, rowIdx)
+	for i := range tbl.Rows() {
+		t.placeRow(i)
+	}
+	if len(tbl.Rows()) > 0 {
+		t.closeBottom()
 	}
 	cur.curTableID = prevTableID
 	cur.cursorY += cellStyle.spaceAfterPt
@@ -83,117 +104,205 @@ func emitVerticalLine(cur *pageCursor, x, y, height float64) {
 	})
 }
 
-// placeTableRow emits the items for a single row, paginating if needed.
-// On a forced flush, RepeatHeader causes row 0 to be reprinted at the top
-// of the new page before this row's content.
-//
-// Cells with Span > 1 absorb the next Span-1 column widths, so the row's
-// slice may be shorter than len(cols). The colIdx walker tracks how far
-// into the column array each cell sits; the next cell starts at the
-// column following the span boundary.
-func (e Engine) placeTableRow(
-	cur *pageCursor,
-	flush func(),
-	cols []kardec.Column,
-	colWidths []float64,
-	row kardec.Row,
-	style blockStyle,
-	fonts FontProvider,
-	tbl kardec.Table,
-	rowIdx int,
-) {
-	plan := planRowCells(row, cols, colWidths)
+// styleFor returns the text style of a row.
+func (t *tableLayout) styleFor(rowIdx int) blockStyle {
+	if rowIdx == 0 && t.tbl.RepeatHeader() {
+		return t.headerStyle
+	}
+	return t.cellStyle
+}
 
-	maxLines := 0
+// planRow resolves the cells of a row and breaks their text into lines.
+func (t *tableLayout) planRow(rowIdx int) []rowCellPlan {
+	row := t.tbl.Rows()[rowIdx]
+	style := t.styleFor(rowIdx)
+	plan := planRowCells(row, t.cols, t.widths)
+	for i := range plan {
+		tokens := shapeRuns(row.Cells[i].Runs, t.fonts, style, kardec.Pt(style.sizePt), style.color, nil)
+		plan[i].lines = t.engine.breakLines(tokens, plan[i].width)
+	}
+	return plan
+}
+
+// placeRow places one row, moving or splitting it when it does not fit.
+func (t *tableLayout) placeRow(rowIdx int) {
+	cur := t.cur
+	style := t.styleFor(rowIdx)
+	plan := t.planRow(rowIdx)
+
+	// Space a fresh page offers this row, after a repeated header. A
+	// header that would fill most of the page is not worth repeating.
+	page := cur.y1 - cur.y0
+	var header []rowCellPlan
+	headerHeight := 0.0
+	if t.tbl.RepeatHeader() && rowIdx > 0 && cur.remainingHeight() < rowHeight(plan, style)+cur.noteCost(planRefs(plan)) {
+		header = t.planRow(0)
+		headerHeight = rowHeight(header, t.headerStyle)
+		if headerHeight > page/2 {
+			header, headerHeight = nil, 0
+		}
+		page -= headerHeight
+	}
+
+	fresh := cur.atTop()
+	breakPage := func() {
+		if rowIdx > 0 || !cur.atTop() {
+			t.closeBottom()
+		}
+		t.flush()
+		if header != nil {
+			t.emitRow(header, 0, headerHeight)
+		}
+		fresh = true
+	}
+
+	const slack = 0.01 // absorbs floating-point noise
+	for {
+		height := rowHeight(plan, style)
+		available := cur.remainingHeight() - cur.noteCost(planRefs(plan)) + slack
+		if height <= available {
+			t.emitRow(plan, rowIdx, height)
+			return
+		}
+		if height <= page+slack && !fresh {
+			breakPage()
+			continue
+		}
+		// Taller than a page: put down the lines that fit and carry on.
+		head, tail := splitRow(plan, style, available, fresh)
+		if head == nil {
+			breakPage()
+			continue
+		}
+		t.emitRow(head, rowIdx, rowHeight(head, style))
+		if tail == nil {
+			return
+		}
+		plan = tail
+		breakPage()
+	}
+}
+
+// rowHeight returns the height of the tallest cell; an empty row is one
+// line tall.
+func rowHeight(plan []rowCellPlan, style blockStyle) float64 {
+	height := style.lineHeight * style.sizePt
+	for _, p := range plan {
+		h := 0.0
+		for _, ln := range p.lines {
+			lh, _ := lineBox(ln, style)
+			h += lh
+		}
+		height = math.Max(height, h)
+	}
+	return height
+}
+
+// planRefs lists the footnotes referenced from a planned row.
+func planRefs(plan []rowCellPlan) []int {
+	var refs []int
+	for _, p := range plan {
+		for _, ln := range p.lines {
+			refs = append(refs, lineRefs(ln)...)
+		}
+	}
+	return refs
+}
+
+// splitRow divides every cell at the last line that ends within
+// available. head is nil when nothing fits, unless force is set, in which
+// case each cell gives up at least one line. tail is nil when nothing is
+// left.
+func splitRow(plan []rowCellPlan, style blockStyle, available float64, force bool) (head, tail []rowCellPlan) {
+	head = append([]rowCellPlan(nil), plan...)
+	tail = append([]rowCellPlan(nil), plan...)
+	taken, left := 0, 0
 	for i, p := range plan {
-		tokens := shapeRuns(row.Cells[i].Runs, fonts, style, kardec.Pt(style.sizePt), style.color, nil)
-		ls := e.breakLines(tokens, p.width)
-		plan[i].lines = ls
-		if len(ls) > maxLines {
-			maxLines = len(ls)
+		n, h := 0, 0.0
+		for n < len(p.lines) {
+			lh, _ := lineBox(p.lines[n], style)
+			if h+lh > available && !(force && n == 0) {
+				break
+			}
+			h += lh
+			n++
 		}
+		head[i].lines, tail[i].lines = p.lines[:n], p.lines[n:]
+		taken += n
+		left += len(p.lines) - n
 	}
-	if maxLines == 0 {
-		maxLines = 1
+	if taken == 0 {
+		return nil, plan
 	}
+	if left == 0 {
+		return head, nil
+	}
+	return head, tail
+}
 
-	rowHeight := float64(maxLines) * style.lineHeight * style.sizePt
-	if cur.remainingHeight() < rowHeight {
-		flush()
-		// On the new page, re-emit the header row so the user can read
-		// the column meaning even on continuation pages.
-		if tbl.RepeatHeader() && rowIdx > 0 && len(tbl.Rows()) > 0 {
-			e.placeTableRow(cur, flush, cols, colWidths, tbl.Rows()[0], style, fonts, tbl, 0)
-		}
+// closeBottom draws the table's bottom border at the cursor.
+func (t *tableLayout) closeBottom() {
+	if t.tbl.BorderStyle() != kardec.TableBordersNone {
+		emitHorizontalLine(t.cur, t.cur.x0, t.cur.cursorY, t.totalWidth)
 	}
+}
 
+// emitRow draws a planned row at the cursor and advances past it.
+//
+// Cells with Span > 1 absorb the next Span-1 column widths, so the plan
+// may be shorter than the column list.
+func (t *tableLayout) emitRow(plan []rowCellPlan, rowIdx int, height float64) {
+	cur, tbl, style := t.cur, t.tbl, t.styleFor(rowIdx)
 	rowTop := cur.cursorY
-	totalWidth := 0.0
-	for _, w := range colWidths {
-		totalWidth += w
-	}
 
-	// Shading lands under the cell text — emit before glyphs.
 	if rowIdx == 0 {
 		if c, ok := tbl.HeaderShading(); ok {
-			emitRowShading(cur, cur.x0, rowTop, totalWidth, rowHeight, c)
+			emitRowShading(cur, cur.x0, rowTop, t.totalWidth, height, c)
 		}
 	} else if rowIdx%2 == 1 {
 		if c, ok := tbl.AlternateRowShading(); ok {
-			emitRowShading(cur, cur.x0, rowTop, totalWidth, rowHeight, c)
+			emitRowShading(cur, cur.x0, rowTop, t.totalWidth, height, c)
 		}
 	}
 
 	bs := tbl.BorderStyle()
-	if bs == kardec.TableBordersHorizontal || bs == kardec.TableBordersAll {
-		emitHorizontalLine(cur, cur.x0, rowTop, totalWidth)
+	if bs != kardec.TableBordersNone {
+		emitHorizontalLine(cur, cur.x0, rowTop, t.totalWidth)
 	}
 	if bs == kardec.TableBordersAll {
 		// Verticals emit at every cell boundary (not every column
 		// boundary) so a spanned cell paints as one merged region.
-		emitVerticalLine(cur, cur.x0, rowTop, rowHeight)
+		emitVerticalLine(cur, cur.x0, rowTop, height)
 		for _, p := range plan {
-			emitVerticalLine(cur, cur.x0+p.x+p.width, rowTop, rowHeight)
+			emitVerticalLine(cur, cur.x0+p.x+p.width, rowTop, height)
 		}
 	}
 
-	prevRow := cur.curRowIdx
+	// Tag every cell glyph with TH (row 0) or TD plus its coordinates,
+	// so render can group them as /Table > /TR > /TD/TH.
+	prevRow, prevCol, prevRole := cur.curRowIdx, cur.curColIdx, cur.curRole
 	cur.curRowIdx = rowIdx
-	for colIdx, p := range plan {
-		col := mergedColumn(cols, p.colStart, p.span)
-		// Tag every cell glyph with the PDF/UA role matching its
-		// role: TH for the header row (rowIdx 0), TD otherwise.
-		// curTableID + curRowIdx + curColIdx flow on each
-		// PlacedItem so render groups them as
-		// /Table > /TR > /TD/TH.
-		cellRole := BlockRole("TD")
-		if rowIdx == 0 {
-			cellRole = BlockRole("TH")
-		}
-		prevRole := cur.curRole
-		prevCol := cur.curColIdx
-		cur.curRole = cellRole
-		cur.curColIdx = colIdx
-		for li, ln := range p.lines {
-			lineY := rowTop + float64(li)*style.lineHeight*style.sizePt
-			emitTableCellLine(cur, ln, style, col, cur.x0+p.x, p.width, lineY)
-		}
-		cur.curRole = prevRole
-		cur.curColIdx = prevCol
+	cur.curRole = "TD"
+	if rowIdx == 0 {
+		cur.curRole = "TH"
 	}
-	cur.curRowIdx = prevRow
-
-	cur.cursorY = rowTop + rowHeight
-
-	if rowIdx == len(tbl.Rows())-1 && (bs == kardec.TableBordersHorizontal || bs == kardec.TableBordersAll) {
-		emitHorizontalLine(cur, cur.x0, cur.cursorY, totalWidth)
+	for i, p := range plan {
+		cur.curColIdx = i
+		col := mergedColumn(t.cols, p.colStart, p.span)
+		y := rowTop
+		for _, ln := range p.lines {
+			h, baseline := lineBox(ln, style)
+			emitTableCellLine(cur, ln, col, cur.x0+p.x, p.width, y+baseline)
+			y += h
+		}
 	}
+	cur.curRowIdx, cur.curColIdx, cur.curRole = prevRow, prevCol, prevRole
+	cur.cursorY = rowTop + height
 }
 
 // rowCellPlan captures everything the row emitter needs to know about a
-// single visible cell: where it starts, how many columns it spans,
-// the resolved x and width, and (filled in by the line-break pass) the
-// broken lines themselves.
+// single visible cell: where it starts, how many columns it spans, the
+// resolved x and width, and the lines still to be drawn.
 type rowCellPlan struct {
 	colStart int
 	span     int
@@ -260,7 +369,7 @@ func mergedColumn(cols []kardec.Column, colStart, span int) kardec.Column {
 // (justified table cells look awkward and rarely match user intent).
 // AlignDecimal aligns the integer-part / fractional-part split of
 // numeric content on a fixed pivot inside the cell.
-func emitTableCellLine(cur *pageCursor, ln line, style blockStyle, col kardec.Column, cellX, cellWidth, baselineY float64) {
+func emitTableCellLine(cur *pageCursor, ln line, col kardec.Column, cellX, cellWidth, baselineY float64) {
 	extra := cellWidth - ln.width
 	if extra < 0 {
 		extra = 0
@@ -286,13 +395,14 @@ func emitTableCellLine(cur *pageCursor, ln line, style blockStyle, col kardec.Co
 			Text:    t.text,
 			Font:    t.font,
 			Size:    kardec.Pt(t.sizePt),
-			Color:   style.color,
+			Color:   t.color,
 			Link:    t.link,
 			Role:    cur.curRole,
 			TableID: cur.curTableID,
 			RowIdx:  cur.curRowIdx,
 			ColIdx:  cur.curColIdx,
 		})
+		emitDecorations(cur, t, x, baselineY)
 		cur.recordFootnoteRef(t.footnoteRef)
 		x += t.width
 	}

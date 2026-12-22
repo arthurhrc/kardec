@@ -23,13 +23,13 @@ func emitSectionChrome(
 	header, footer []kardec.Run,
 	style blockStyle,
 	fonts FontProvider,
-	pageNumber, sectionNumber int,
+	tokens chromeTokens,
 ) {
 	if len(header) > 0 {
-		emitChromeRow(cur, header, style, fonts, chromeHeaderY(cur), pageNumber, sectionNumber)
+		emitChromeRow(cur, header, style, fonts, chromeHeaderY(cur), tokens)
 	}
 	if len(footer) > 0 {
-		emitChromeRow(cur, footer, style, fonts, chromeFooterY(cur), pageNumber, sectionNumber)
+		emitChromeRow(cur, footer, style, fonts, chromeFooterY(cur), tokens)
 	}
 }
 
@@ -43,9 +43,9 @@ func emitChromeRow(
 	style blockStyle,
 	fonts FontProvider,
 	y float64,
-	pageNumber, sectionNumber int,
+	values chromeTokens,
 ) {
-	substituted := substituteRunTokens(runs, pageNumber, sectionNumber)
+	substituted := substituteRunTokens(runs, values)
 	tokens := shapeRuns(substituted, fonts, style, kardec.Pt(style.sizePt), style.color, nil)
 	x := cur.x0
 	for _, t := range tokens {
@@ -60,7 +60,9 @@ func emitChromeRow(
 			Font:  t.font,
 			Size:  kardec.Pt(t.sizePt),
 			Color: t.color,
+			Link:  t.link,
 		})
+		emitDecorations(cur, t, x, y)
 		x += t.width
 	}
 }
@@ -80,21 +82,27 @@ func chromeFooterY(cur *pageCursor) float64 {
 	return cur.y1 + margin/2
 }
 
+// chromeTokens holds the values header and footer tokens resolve to.
+type chromeTokens struct {
+	page, section int
+	date          time.Time
+}
+
 // substituteRunTokens walks the runs and replaces {{page}}, {{section}}
 // and {{date}} with their resolved values. {{totalPages}} is left in
 // place — patched in a post-pass once the page count is final.
-func substituteRunTokens(runs []kardec.Run, page, section int) []kardec.Run {
+func substituteRunTokens(runs []kardec.Run, v chromeTokens) []kardec.Run {
 	if len(runs) == 0 {
 		return runs
 	}
-	today := time.Now().UTC().Format("2006-01-02")
+	today := v.date.UTC().Format("2006-01-02")
 	out := make([]kardec.Run, 0, len(runs))
 	for _, r := range runs {
 		text := r.Text()
-		text = strings.ReplaceAll(text, "{{page}}", itoa(page))
-		text = strings.ReplaceAll(text, "{{section}}", itoa(section))
+		text = strings.ReplaceAll(text, "{{page}}", itoa(v.page))
+		text = strings.ReplaceAll(text, "{{section}}", itoa(v.section))
 		text = strings.ReplaceAll(text, "{{date}}", today)
-		out = append(out, copyRunWithText(r, text))
+		out = append(out, r.WithText(text))
 	}
 	return out
 }
@@ -117,26 +125,35 @@ func SubstituteTotalPages(pages []Page, total int) {
 				continue
 			}
 			if strings.Contains(pages[i].Items[j].Text, marker) {
-				pages[i].Items[j].Text = strings.ReplaceAll(pages[i].Items[j].Text, marker, value)
+				replaceText(pages[i].Items, j, strings.ReplaceAll(pages[i].Items[j].Text, marker, value))
 			}
 		}
 	}
 }
 
-// copyRunWithText rebuilds a kardec.Run preserving its bold/italic
-// flags but swapping the text payload. Without an exported setter on
-// Run, the layout track defers to the kardec.Text/Bold/Italic helpers
-// re-emitted with the substituted string.
-func copyRunWithText(r kardec.Run, text string) kardec.Run {
-	switch {
-	case r.Bold() && r.Italic():
-		return kardec.BoldItalic(text)
-	case r.Bold():
-		return kardec.Bold(text)
-	case r.Italic():
-		return kardec.Italic(text)
-	default:
-		return kardec.Text(text)
+// replaceText swaps the page placeholder in items[i] for its final text
+// and absorbs the difference in width: right-aligned text keeps its right
+// edge, anything else pulls or pushes the rest of its line.
+func replaceText(items []PlacedItem, i int, text string) {
+	it := &items[i]
+	if it.Font == nil {
+		it.Text = text
+		return
+	}
+	before, _, _ := measurePiece(it.Font, it.Text, it.Size.Points())
+	after, _, _ := measurePiece(it.Font, text, it.Size.Points())
+	it.Text = text
+	delta := kardec.Pt(after - before)
+	if it.rightAligned {
+		it.X -= delta
+		return
+	}
+	for j := i + 1; j < len(items); j++ {
+		next := &items[j]
+		if next.Text == "" || next.Y != it.Y || next.X < it.X || next.TableID != it.TableID || next.ColIdx != it.ColIdx {
+			break
+		}
+		next.X += delta
 	}
 }
 

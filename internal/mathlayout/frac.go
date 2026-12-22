@@ -15,10 +15,11 @@ const (
 	// up by its own ascent.
 	fracNumShiftUp = 0.50
 
-	// fracDenomShiftDown is the distance the denominator's top edge
+	// fracDenomShiftDown is the distance the denominator's baseline
 	// sits below the parent baseline, expressed as a fraction of the
-	// surrounding size.
-	fracDenomShiftDown = 0.40
+	// surrounding size. A tall denominator moves further down to clear
+	// the bar.
+	fracDenomShiftDown = 0.70
 
 	// fracAxis is the height of the math axis above the baseline. The
 	// fraction bar centres on this axis.
@@ -66,13 +67,12 @@ func layoutFrac(f Frac, font Font, sizePt float64, display bool) Box {
 
 	// Numerator: baseline is fracNumShiftUp × sizePt above the parent
 	// baseline. Top edge is that plus the numerator's own height.
-	numBaselineUp := fracNumShiftUp * sizePt
+	numBaselineUp := max(fracNumShiftUp*sizePt, axis+barThickness+num.Depth)
 	numTotalAscent := numBaselineUp + num.Height
 
-	// Denominator: top edge is fracDenomShiftDown × sizePt below the
-	// parent baseline. Bottom edge is that plus depth + height of the
-	// denominator (height = above its own baseline, depth below it).
-	denTopDown := fracDenomShiftDown * sizePt
+	// Denominator: distance from the parent baseline to its top edge,
+	// negative when the edge is above the baseline.
+	denTopDown := max(fracDenomShiftDown*sizePt-den.Height, barThickness-axis)
 	denTotalDescent := denTopDown + den.Height + den.Depth
 
 	parent := Box{

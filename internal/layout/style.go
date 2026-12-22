@@ -17,6 +17,10 @@ type blockStyle struct {
 	spaceBeforePt float64
 	spaceAfterPt  float64
 	alignment     kardec.Alignment
+
+	// marker is drawn to the left of the block's first line (list
+	// bullets and numbers).
+	marker []token
 }
 
 // styleFromKardec maps a fully-resolved kardec.Style onto the engine's

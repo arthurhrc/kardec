@@ -58,96 +58,61 @@ func layoutNthRoot(r NthRoot, font Font, sizePt float64, display bool) Box {
 // (rather than a child Box) because the glyph carries no nested
 // structure of its own, mirroring layoutGlyphRun.
 func composeRadical(indexBox Box, indexAdvance float64, body Box, font Font, sizePt float64) Box {
+	margin := radicalBodyMargin * sizePt
+	overline := radicalOverlineThickness * sizePt
+
+	// The glyph spans from the top of the overline to the bottom of the
+	// body. It has a single size in the font, so a taller body scales it
+	// up; stretchy variants from the OpenType MATH table are the proper
+	// fix.
+	span := overline + margin + body.Height + body.Depth
 	g, ok := font.GlyphFor(radicalSymbol)
 	var radWidth, radAscent, radDescent float64
-	radSizePt := sizePt
+	radSize := sizePt
 	if ok {
-		radWidth = font.Measure(g, sizePt)
-		radAscent, radDescent = font.AscentDescent(g, sizePt)
-	}
-	margin := radicalBodyMargin * sizePt
-	overlineThickness := radicalOverlineThickness * sizePt
-
-	// Vertical metrics:
-	//   parent height = body.Height + margin + overlineThickness
-	//   parent depth  = max(body.Depth, radical descent)
-	//
-	// The fixed-size √ glyph at sizePt only reaches its natural ascent
-	// (≈0.7×sizePt). When the body is taller — sub/superscripts, or a
-	// fraction inside the radicand — the glyph would float disconnected
-	// from the overline, leaving a visible gap. Stretchy radical
-	// variants from the OpenType MATH table are the proper fix; until
-	// the typography track surfaces them we scale the glyph's point
-	// size up so its ascent matches the body ascent. Width grows
-	// proportionally, which is acceptable for the small tail and is
-	// what most fixed-glyph TeX-style rendererers do.
-	bodyAscent := body.Height + margin + overlineThickness
-	parentHeight := bodyAscent
-	if ok && radAscent > 0 && bodyAscent > radAscent {
-		scale := bodyAscent / radAscent
-		radSizePt = sizePt * scale
-		radWidth = font.Measure(g, radSizePt)
-		radAscent, radDescent = font.AscentDescent(g, radSizePt)
-	}
-	if radAscent > parentHeight {
-		parentHeight = radAscent
-	}
-	if indexBox.Height > 0 {
-		idxTotal := nthRootIndexShiftUp*sizePt + indexBox.Height
-		if idxTotal > parentHeight {
-			parentHeight = idxTotal
+		radAscent, radDescent = font.AscentDescent(g, radSize)
+		if extent := radAscent + radDescent; extent > 0 && extent < span {
+			radSize *= span / extent
+			radAscent, radDescent = font.AscentDescent(g, radSize)
 		}
-	}
-	parentDepth := body.Depth
-	if radDescent > parentDepth {
-		parentDepth = radDescent
+		radWidth = font.Measure(g, radSize)
 	}
 
+	// Distances above the baseline.
+	top := body.Height + margin + overline
+	height := top
+	if indexBox.Height > 0 {
+		height = max(height, nthRootIndexShiftUp*sizePt+indexBox.Height)
+	}
 	parent := Box{
 		Width:  indexAdvance + radWidth + body.Width,
-		Height: parentHeight,
-		Depth:  parentDepth,
+		Height: height,
+		Depth:  max(body.Depth, radAscent+radDescent-top),
 	}
 
-	// Index (n-th root only): top-left of the radical. Place its
-	// baseline nthRootIndexShiftUp × sizePt above the parent baseline.
+	// Index (n-th root only): top-left of the radical.
 	if indexBox.Width > 0 || indexBox.Height > 0 {
 		indexBox.X = 0
-		indexBox.Y = parentHeight - nthRootIndexShiftUp*sizePt - indexBox.Height
+		indexBox.Y = height - nthRootIndexShiftUp*sizePt - indexBox.Height
 		parent.Children = append(parent.Children, indexBox)
 	}
-
-	// Radical glyph at the baseline. SizePt is radSizePt (which equals
-	// sizePt unless we scaled the glyph up to cover a tall body).
 	if ok {
 		parent.Glyphs = append(parent.Glyphs, PlacedGlyph{
 			X:      indexAdvance,
-			Y:      parentHeight - radAscent,
+			Y:      height - top,
 			Rune:   g.Rune,
-			SizePt: radSizePt,
+			SizePt: radSize,
+			Ascent: radAscent,
 		})
 	}
-
-	// Body: shifted right of the radical glyph. Baseline-aligned with
-	// the parent.
 	body.X = indexAdvance + radWidth
-	body.Y = parentHeight - body.Height
+	body.Y = height - body.Height
 	parent.Children = append(parent.Children, body)
-
-	// Overline: spans the body, sits margin above the body's top edge
-	// (which is parent baseline - body.Height = parentHeight -
-	// body.Height - body.Y... but body.Y is parentHeight - body.Height
-	// in baseline coords, so its top edge is at body.Y).
-	overlineY := body.Y - margin - overlineThickness
-	if overlineY < 0 {
-		overlineY = 0
-	}
 	parent.Rules = append(parent.Rules, Rule{
 		X:         indexAdvance + radWidth,
-		Y:         overlineY,
+		Y:         height - top,
 		Width:     body.Width,
-		Thickness: overlineThickness,
+		Thickness: overline,
 	})
-
 	return parent
 }

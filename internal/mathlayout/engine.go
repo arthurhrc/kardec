@@ -108,6 +108,7 @@ func layoutGlyphRun(text string, font Font, sizePt float64) Box {
 			Y:      asc, // temporary: holds per-glyph ascent; rewritten below
 			Rune:   g.Rune,
 			SizePt: sizePt,
+			Ascent: asc,
 		})
 		x += w
 		if asc > box.Height {

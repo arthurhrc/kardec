@@ -186,9 +186,10 @@ func TestSubSupVerticalShift(t *testing.T) {
 	if sup.Y+sup.Height >= baseline {
 		t.Errorf("sup baseline %v not above parent baseline %v", sup.Y+sup.Height, baseline)
 	}
-	// Sub top edge = sub.Y; should sit below parent baseline.
-	if sub.Y <= baseline {
-		t.Errorf("sub top %v not below parent baseline %v", sub.Y, baseline)
+	// Likewise the sub baseline sits below the parent baseline, close
+	// enough for the script to still touch the base's row.
+	if got := sub.Y + sub.Height; got <= baseline || sub.Y >= baseline {
+		t.Errorf("sub spans %v to %v, want it to straddle the parent baseline %v", sub.Y, got, baseline)
 	}
 	// Both scripts share the same X (right of base).
 	if !approxEq(sup.X, base.X+base.Width) || !approxEq(sub.X, base.X+base.Width) {
