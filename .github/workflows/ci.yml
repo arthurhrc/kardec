@@ -140,9 +140,9 @@ jobs:
           }
           validate 2b out/*.pdfa*.pdf out/signed-*.pdf
           validate ua1 out/*.ua.pdf out/signed-1.pdf
-      - name: signatures, encryption and readability (pyHanko, QPDF, MuPDF)
+      - name: signatures, encryption and readability (pyHanko, QPDF, MuPDF, pypdf)
         run: |
-          pip install --quiet pyhanko==0.38.2 pikepdf==10.18.5 pymupdf==2.3
+          pip install --quiet pyhanko==0.38.2 pikepdf==10.18.5 pymupdf==2.3 'pypdf[crypto]==7.4.2'
           python -W ignore cmd/conformance/check.py out
       - uses: actions/upload-artifact@v4
         if: always()

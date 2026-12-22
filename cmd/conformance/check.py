@@ -1,6 +1,6 @@
 """Check the files written by cmd/conformance with independent software.
 
-    pip install pyhanko==0.38.2 pikepdf==10.18.5 pymupdf==2.3
+    pip install pyhanko==0.38.2 pikepdf==10.18.5 pymupdf==2.3 pypdf==7.4.2
     python cmd/conformance/check.py out/
 
 veraPDF runs separately, see .github/workflows/ci.yml.
@@ -10,6 +10,7 @@ import sys
 
 import pikepdf
 import pymupdf
+import pypdf
 from asn1crypto import x509
 from pyhanko.pdf_utils.reader import PdfFileReader
 from pyhanko.sign.diff_analysis import ModificationLevel
@@ -30,6 +31,8 @@ for path in sorted(out.glob("*.pdf")):
     password = "user" if path.name.startswith("encrypted") else ""
     with pikepdf.open(path, password=password) as pdf:
         check(not pdf.check_pdf_syntax(), f"{path.name}: QPDF finds no syntax errors")
+    reader = pypdf.PdfReader(path, strict=True, password=password or None)
+    check(len(reader.pages) > 0, f"{path.name}: pypdf finds its pages")
     doc = pymupdf.open(path)
     if password:
         check(doc.needs_pass, f"{path.name}: asks for a password")

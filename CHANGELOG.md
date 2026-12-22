@@ -29,8 +29,11 @@ Same code, different PDF. Review documents with a fixed layout:
 
 ### Fixed
 
-- **sign**: signatures verify. The content was hashed twice and
-  `/ByteRange` was off by two bytes.
+- **sign**: signatures verify. The content was hashed twice, and
+  `/ByteRange` included the delimiters of `/Contents`.
+- **sign**: signing no longer replaces the document catalog. In files with
+  more than ten objects it was overwritten with another object, and strict
+  readers such as pypdf and veraPDF could not open the result.
 - **sign**: signing twice keeps both signatures valid.
 - **sign**: encrypted input returns `ErrEncrypted` instead of a corrupt file,
   and truncated input returns an error instead of panicking.
@@ -61,7 +64,8 @@ Same code, different PDF. Review documents with a fixed layout:
 - **images**: the page background is painted under borders and shading.
 - **PDF/A**: documents with links pass validation, and no external color
   profile is needed.
-- **PDF/UA**: tagged documents pass validation.
+- **PDF/UA**: tagged documents pass validation, including
+  `examples/tagged`.
 - **encryption**: bookmark titles and the language are encrypted.
 - **metadata**: accented titles and bookmarks use the encoding PDF requires.
 - **templates**: the invoice table uses the page width.
@@ -78,7 +82,7 @@ Same code, different PDF. Review documents with a fixed layout:
   what a tagged document lacks
 - `Run.WithText`
 - `cmd/conformance` and a CI job that checks output with veraPDF, pyHanko,
-  QPDF and MuPDF
+  QPDF, MuPDF and pypdf
 
 ### Performance
 

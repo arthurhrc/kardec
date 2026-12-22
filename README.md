@@ -75,7 +75,7 @@ tools. A failure in any of them fails the build.
 | Signatures are valid and cover the whole file | [pyHanko](https://github.com/MatthiasValvekens/pyHanko), strict mode |
 | A second signature keeps the first one valid | pyHanko |
 | AES-128 and AES-256 open with the right passwords only | MuPDF, QPDF |
-| No syntax errors, no lost text, every glyph maps to Unicode | QPDF, MuPDF |
+| No syntax errors, no lost text, every glyph maps to Unicode | QPDF, MuPDF, pypdf |
 | Subset fonts draw the same pixels as whole fonts | MuPDF |
 | Same input gives the same bytes | `cmd/reprocheck`, on Linux, macOS and Windows |
 
