@@ -49,12 +49,11 @@ Go 1.22+. The blank import `_ "github.com/arthurhrc/kardec/render"` wires
 
 ## Why Kardec
 
-Allan Kardec (1804-1869) was a French educator who took a body of
-scattered oral traditions and codified them into a structured written
-doctrine. The library does the equivalent for documents: a program
-assembles a flowing structure through a fluent Go API, and Kardec
-freezes it into a portable PDF.
-The name is a nod to the act of codification.
+[Allan Kardec](https://en.wikipedia.org/wiki/Allan_Kardec) was the
+19th-century French author known as **the codifier**: he organized a
+sprawling body of ideas into a structured form readable by anyone. The
+metaphor fits: the library codifies a fluent builder API into a portable
+document.
 
 What that buys you in practice:
 
