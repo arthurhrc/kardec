@@ -58,6 +58,10 @@ type Font struct {
 	// is true. Empty for TrueType fonts. The writer streams these
 	// straight into the FontFile3 stream.
 	CFFData []byte
+
+	// Outline tables, see Outline.
+	glyf, loca []byte
+	longLoca   bool
 }
 
 // Parse extracts Font from a TrueType / OpenType file. The
@@ -118,7 +122,9 @@ func Parse(data []byte) (*Font, error) {
 		}
 	}
 
+	m.glyf, m.loca = tables["glyf"], tables["loca"]
 	if head, ok := tables["head"]; ok && len(head) >= 54 {
+		m.longLoca = binary.BigEndian.Uint16(head[50:52]) != 0
 		m.UnitsPerEm = binary.BigEndian.Uint16(head[18:20])
 		m.XMin = int16(binary.BigEndian.Uint16(head[36:38]))
 		m.YMin = int16(binary.BigEndian.Uint16(head[38:40]))

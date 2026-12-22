@@ -98,6 +98,11 @@ func (p *PieChart) Render(width, height float64) []byte {
 			large = 1
 		}
 		color := pickColor(p.Palette, i)
+		if frac > 0.9999 {
+			// An arc cannot start and end at the same point.
+			fmt.Fprintf(&buf, `<circle cx="%.2f" cy="%.2f" r="%.2f" fill="%s"/>`, cx, cy, radius, color)
+			break
+		}
 		fmt.Fprintf(&buf,
 			`<path d="M%.2f,%.2f L%.2f,%.2f A%.2f,%.2f 0 %d 1 %.2f,%.2f Z" fill="%s" stroke="white" stroke-width="1"/>`,
 			cx, cy, x1, y1, radius, radius, large, x2, y2, color)

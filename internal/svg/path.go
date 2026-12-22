@@ -15,12 +15,10 @@ type pathCmd struct {
 }
 
 // parsePath tokenises and normalises an SVG <path d="..."> string.
-// Supported commands: M/m, L/l, H/h, V/v, C/c, Q/q, Z/z. Other
-// commands (A, S, T) are silently dropped — adding them is a
-// follow-up if real-world content needs them.
-//
 // Relative variants (lowercase letters) are resolved into absolute
-// coordinates so emitPath in svg.go only handles M/L/H/V/C/Q/Z.
+// coordinates, S and T into C and Q with their implied control point, and
+// arcs (A) into cubic segments, so emitPath in svg.go only handles
+// M/L/H/V/C/Q/Z.
 func parsePath(d string) ([]pathCmd, error) {
 	tokens := tokenisePath(d)
 	if len(tokens) == 0 {
@@ -30,6 +28,8 @@ func parsePath(d string) ([]pathCmd, error) {
 	var cx, cy float64               // current point in absolute coords
 	var subStartX, subStartY float64 // start of current subpath (for Z)
 	var lastCmd byte
+	var ctrlX, ctrlY float64 // last control point, for S and T
+	var prev byte            // previous command, uppercase
 	i := 0
 	for i < len(tokens) {
 		tk := tokens[i]
@@ -41,6 +41,9 @@ func parsePath(d string) ([]pathCmd, error) {
 				lastCmd = 'L'
 			} else if lastCmd == 'm' {
 				lastCmd = 'l'
+			}
+			if lastCmd == 0 || lastCmd == 'Z' || lastCmd == 'z' {
+				return nil, fmt.Errorf("svg: path %q has coordinates without a command", d)
 			}
 			tk = pathToken{kind: tkCmd, op: lastCmd}
 		} else {
@@ -55,13 +58,15 @@ func parsePath(d string) ([]pathCmd, error) {
 		}
 		argc := pathArgc(upper)
 		if argc < 0 {
-			// Unknown command — skip its position-numbers until we
-			// hit another letter. Defensive against rare commands
-			// (A, S, T) so the rest of the path still renders.
+			// Not a path command: skip its numbers so the rest of the
+			// path still renders.
 			for i < len(tokens) && tokens[i].kind != tkCmd {
 				i++
 			}
 			continue
+		}
+		if upper == 'A' {
+			tokens = splitArcFlags(tokens, i)
 		}
 		coords := make([]float64, argc)
 		for j := 0; j < argc; j++ {
@@ -74,12 +79,24 @@ func parsePath(d string) ([]pathCmd, error) {
 		// Resolve relative → absolute. The math depends on which
 		// command — H is 1D in x, V is 1D in y, others are pairs.
 		switch upper {
-		case 'M', 'L', 'C', 'Q':
+		case 'M', 'L', 'C', 'Q', 'S', 'T':
 			if isRel {
 				for k := 0; k < len(coords); k += 2 {
 					coords[k] += cx
 					coords[k+1] += cy
 				}
+			}
+			// S and T start with the reflection of the previous
+			// control point, or the current point if there is none.
+			if upper == 'S' || upper == 'T' {
+				x, y := cx, cy
+				if upper == 'S' && (prev == 'C' || prev == 'S') || upper == 'T' && (prev == 'Q' || prev == 'T') {
+					x, y = 2*cx-ctrlX, 2*cy-ctrlY
+				}
+				coords = append([]float64{x, y}, coords...)
+			}
+			if len(coords) >= 4 {
+				ctrlX, ctrlY = coords[len(coords)-4], coords[len(coords)-3]
 			}
 			// New current point = last coord pair.
 			cx = coords[len(coords)-2]
@@ -97,8 +114,25 @@ func parsePath(d string) ([]pathCmd, error) {
 				coords[0] += cy
 			}
 			cy = coords[0]
+		case 'A':
+			x, y := coords[5], coords[6]
+			if isRel {
+				x, y = x+cx, y+cy
+			}
+			for _, seg := range arcToCubics(cx, cy, coords[0], coords[1], coords[2], coords[3] != 0, coords[4] != 0, x, y) {
+				out = append(out, pathCmd{op: 'C', coords: append([]float64(nil), seg[:]...)})
+			}
+			cx, cy, prev = x, y, upper
+			continue
 		case 'Z':
 			cx, cy = subStartX, subStartY
+		}
+		prev = upper
+		switch upper {
+		case 'S':
+			upper = 'C'
+		case 'T':
+			upper = 'Q'
 		}
 		out = append(out, pathCmd{op: upper, coords: coords})
 	}
@@ -109,18 +143,45 @@ func parsePath(d string) ([]pathCmd, error) {
 // command instance (0 for Z).
 func pathArgc(op byte) int {
 	switch op {
-	case 'M', 'L':
+	case 'M', 'L', 'T':
 		return 2
 	case 'H', 'V':
 		return 1
 	case 'C':
 		return 6
-	case 'Q':
+	case 'Q', 'S':
 		return 4
+	case 'A':
+		return 7
 	case 'Z':
 		return 0
 	}
 	return -1
+}
+
+// splitArcFlags undoes the compact form in which minifiers write the two
+// one-digit flags of an arc, "a1 1 0 01.5.5" for "a1 1 0 0 1 .5 .5".
+// i is the index of the arc's first number.
+func splitArcFlags(tokens []pathToken, i int) []pathToken {
+	for _, at := range []int{i + 3, i + 4} {
+		if at >= len(tokens) || tokens[at].kind != tkNum || len(tokens[at].raw) < 2 {
+			continue
+		}
+		raw := tokens[at].raw
+		if raw[0] != '0' && raw[0] != '1' || strings.Trim(raw[1:], "0") == "." {
+			continue
+		}
+		rest, err := strconv.ParseFloat(raw[1:], 64)
+		if err != nil {
+			continue
+		}
+		split := append([]pathToken(nil), tokens[:at]...)
+		split = append(split,
+			pathToken{kind: tkNum, num: float64(raw[0] - '0'), raw: raw[:1]},
+			pathToken{kind: tkNum, num: rest, raw: raw[1:]})
+		tokens = append(split, tokens[at+1:]...)
+	}
+	return tokens
 }
 
 const (
@@ -132,6 +193,7 @@ type pathToken struct {
 	kind int
 	op   byte
 	num  float64
+	raw  string // source text of a number
 }
 
 // tokenisePath splits the path-data string into a flat stream of
@@ -148,12 +210,14 @@ func tokenisePath(d string) []pathToken {
 			return
 		}
 		if v, err := strconv.ParseFloat(t, 64); err == nil {
-			out = append(out, pathToken{kind: tkNum, num: v})
+			out = append(out, pathToken{kind: tkNum, num: v, raw: t})
 		}
 	}
 	for i := 0; i < len(d); i++ {
 		c := d[i]
 		switch {
+		case (c == 'e' || c == 'E') && cur.Len() > 0:
+			cur.WriteByte(c) // exponent
 		case (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'):
 			flushNum()
 			out = append(out, pathToken{kind: tkCmd, op: c})

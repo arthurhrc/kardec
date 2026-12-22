@@ -71,12 +71,16 @@ func emitImage(ow *objectWriter, idx int, img EmbeddedImage) (*imageHandle, erro
 		return nil, fmt.Errorf("pdf: image %d has unknown encoding %d", idx, img.Encoding)
 	}
 
+	colorSpace := "/DeviceRGB"
+	if img.Gray {
+		colorSpace = "/DeviceGray"
+	}
 	id := ow.allocID()
 	dict := fmt.Sprintf(
 		"/Type /XObject /Subtype /Image /Width %d /Height %d "+
-			"/ColorSpace /DeviceRGB /BitsPerComponent 8 "+
+			"/ColorSpace %s /BitsPerComponent 8 "+
 			"/Filter %s /Length %d",
-		img.WidthPx, img.HeightPx, filter, len(body),
+		img.WidthPx, img.HeightPx, colorSpace, filter, len(body),
 	)
 	ow.writeStreamObject(id, dict, body)
 	return &imageHandle{
@@ -99,18 +103,20 @@ func emitImage(ow *objectWriter, idx int, img EmbeddedImage) (*imageHandle, erro
 // (identity) so the page's "cm" operator (the same one used for
 // raster images) places and scales the form.
 //
-// /Resources is empty: the v0.19.0 converter only uses inline
-// graphics-state operators (rg, RG, w, …) plus path operators that
-// don't need indirect resources. v0.19.x will populate
-// /Resources /Font when the converter starts handling <text>.
+// /Resources is empty: the converter only uses inline graphics-state and
+// path operators, and draws text as outlines.
 func emitFormXObject(ow *objectWriter, idx int, img EmbeddedImage) (*imageHandle, error) {
-	body := img.Data
+	body, compressed := maybeFlate(img.Data)
+	filter := ""
+	if compressed {
+		filter = "/Filter /FlateDecode "
+	}
 	id := ow.allocID()
 	dict := fmt.Sprintf(
 		"/Type /XObject /Subtype /Form /FormType 1 "+
 			"/BBox [0 0 %d %d] /Resources << /ProcSet [/PDF] >> "+
-			"/Length %d",
-		img.WidthPx, img.HeightPx, len(body),
+			"%s/Length %d",
+		img.WidthPx, img.HeightPx, filter, len(body),
 	)
 	ow.writeStreamObject(id, dict, body)
 	return &imageHandle{

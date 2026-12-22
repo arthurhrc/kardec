@@ -4,26 +4,19 @@
 // drawing exactly like a raster image, but vector-precise at any
 // scale.
 //
-// Supported in v0.19.0:
+// Supported:
 //
-//   - <svg width="..." height="..." viewBox="x y w h"> root
-//   - <rect x y width height fill stroke stroke-width />
-//   - <circle cx cy r fill stroke stroke-width />
-//   - <ellipse cx cy rx ry fill stroke stroke-width />
-//   - <line x1 y1 x2 y2 stroke stroke-width />
-//   - <polyline points="..." />
-//   - <polygon points="..." />
-//   - <path d="..." /> with absolute M, L, H, V, C, Q, Z commands
-//   - <g> nesting (style inheritance); transforms are ignored
-//   - fill / stroke colors as #rrggbb or a small named-color palette;
-//     "none" disables that paint
-//   - opacity / fill-opacity / stroke-opacity (0..1)
+//   - rect, circle, ellipse, line, polyline, polygon
+//   - path, every command
+//   - text, drawn as outlines of the bundled fonts, with font-size,
+//     font-family, font-weight, font-style and text-anchor
+//   - g nesting with style inheritance, and transform on any element
+//   - fill, stroke and stroke-width, as attributes or in style="", with
+//     #rgb, #rrggbb, rgb() or a small named-color palette
 //
-// Out of scope (silently ignored, return as much as we can):
-// gradients, patterns, filters, masks, clipPath, defs/use,
-// <text>, <image>, transforms, dashed strokes, line caps, line
-// joins. The renderer best-effort-renders what it understands and
-// drops the rest.
+// Silently ignored: opacity, gradients, patterns, filters, masks,
+// clipPath, defs / use, image, dashes, caps and joins. The converter draws
+// what it understands and drops the rest.
 //
 // Coordinate handling: SVG's Y axis grows downward; PDF's grows
 // upward. Convert handles the flip by inverting Y after loading
@@ -79,6 +72,7 @@ func Convert(src []byte) (bbWidth, bbHeight float64, contentStream []byte, err e
 		fillOpacity:   1,
 		strokeOpacity: 1,
 		opacity:       1,
+		text:          textStyle{size: 16},
 	}
 	if err := emitChildren(&b, root.children, state); err != nil {
 		return 0, 0, nil, err
@@ -93,6 +87,11 @@ func Convert(src []byte) (bbWidth, bbHeight float64, contentStream []byte, err e
 func emitChildren(b *strings.Builder, kids []element, parent paintState) error {
 	for _, el := range kids {
 		s := parent.merge(el.style)
+		matrix, transformed := parseTransform(el.attrs["transform"])
+		if transformed {
+			fmt.Fprintf(b, "q\n%.6f %.6f %.6f %.6f %.6f %.6f cm\n",
+				matrix[0], matrix[1], matrix[2], matrix[3], matrix[4], matrix[5])
+		}
 		switch el.tag {
 		case "g":
 			if err := emitChildren(b, el.children, s); err != nil {
@@ -112,6 +111,11 @@ func emitChildren(b *strings.Builder, kids []element, parent paintState) error {
 			emitPolyline(b, el, s, true)
 		case "path":
 			emitPath(b, el, s)
+		case "text":
+			emitText(b, el, s)
+		}
+		if transformed {
+			b.WriteString("Q\n")
 		}
 	}
 	return nil
@@ -229,17 +233,8 @@ func emitPath(b *strings.Builder, el element, s paintState) {
 				c.coords[0], c.coords[1], c.coords[2], c.coords[3], c.coords[4], c.coords[5])
 			cx, cy = c.coords[4], c.coords[5]
 		case 'Q':
-			// PDF has no native quadratic Bezier; promote to cubic by
-			// the standard control-point reparameterisation:
-			//   c1 = q0 + 2/3 * (qc - q0), c2 = q1 + 2/3 * (qc - q1)
-			qx, qy := c.coords[0], c.coords[1]
-			ex, ey := c.coords[2], c.coords[3]
-			c1x := cx + (2.0/3.0)*(qx-cx)
-			c1y := cy + (2.0/3.0)*(qy-cy)
-			c2x := ex + (2.0/3.0)*(qx-ex)
-			c2y := ey + (2.0/3.0)*(qy-ey)
-			fmt.Fprintf(b, "%.6f %.6f %.6f %.6f %.6f %.6f c\n", c1x, c1y, c2x, c2y, ex, ey)
-			cx, cy = ex, ey
+			emitQuadratic(b, cx, cy, c.coords[0], c.coords[1], c.coords[2], c.coords[3])
+			cx, cy = c.coords[2], c.coords[3]
 		case 'Z':
 			b.WriteString("h\n")
 		}
@@ -289,6 +284,7 @@ type element struct {
 	attrs    map[string]string
 	children []element
 	style    paintState
+	text     string // character data, including that of nested tspans
 }
 
 // rootElement carries the root <svg> attributes alongside its
@@ -340,17 +336,20 @@ func parseRoot(src []byte) (rootElement, error) {
 			return rootElement{}, fmt.Errorf("svg: root element is %q, expected <svg>", start.Name.Local)
 		}
 		root := rootElement{attrs: attrsToMap(start.Attr)}
-		root.children = parseChildren(dec)
+		root.children, _ = parseChildren(dec)
 		return root, nil
 	}
 }
 
-func parseChildren(dec *xml.Decoder) []element {
+// parseChildren reads up to the end of the current element, returning its
+// child elements and its text.
+func parseChildren(dec *xml.Decoder) ([]element, string) {
 	var out []element
+	var text strings.Builder
 	for {
 		tok, err := dec.Token()
 		if err != nil {
-			return out
+			return out, text.String()
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
@@ -359,10 +358,13 @@ func parseChildren(dec *xml.Decoder) []element {
 				attrs: attrsToMap(t.Attr),
 			}
 			el.style = parseStyle(el.attrs)
-			el.children = parseChildren(dec)
+			el.children, el.text = parseChildren(dec)
+			text.WriteString(el.text)
 			out = append(out, el)
+		case xml.CharData:
+			text.Write(t)
 		case xml.EndElement:
-			return out
+			return out, text.String()
 		}
 	}
 }
@@ -371,6 +373,12 @@ func attrsToMap(attrs []xml.Attr) map[string]string {
 	out := make(map[string]string, len(attrs))
 	for _, a := range attrs {
 		out[a.Name.Local] = a.Value
+	}
+	// style="fill: red" wins over fill="red".
+	for _, decl := range strings.Split(out["style"], ";") {
+		if key, value, ok := strings.Cut(decl, ":"); ok {
+			out[strings.TrimSpace(key)] = strings.TrimSpace(value)
+		}
 	}
 	return out
 }
