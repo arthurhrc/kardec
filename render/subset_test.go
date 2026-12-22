@@ -7,6 +7,7 @@ import (
 	"github.com/arthurhrc/kardec"
 	"github.com/arthurhrc/kardec/internal/layout"
 	"github.com/arthurhrc/kardec/internal/pdf"
+	"github.com/arthurhrc/kardec/internal/typography"
 )
 
 func TestSubsetFontsShrinksRenderedPDF(t *testing.T) {
@@ -56,11 +57,15 @@ func TestSubsetFontsOnByDefault(t *testing.T) {
 func TestSubsetKeepsWatermarkGlyphs(t *testing.T) {
 	doc := kardec.New(kardec.PageA4, kardec.MarginsNormal).SetWatermark("XYZ")
 	doc.Paragraph(kardec.Text("a"))
-	pages, err := layout.Layout(doc, newLayoutFontProvider(doc.FontRegistry()))
+	registry := typography.NewRegistry()
+	if err := typography.LoadBuiltinFonts(registry); err != nil {
+		t.Fatal(err)
+	}
+	pages, err := layout.Layout(doc, newLayoutFontProvider(registry))
 	if err != nil {
 		t.Fatal(err)
 	}
-	model, index, err := buildPDFModel(pages, doc.FontRegistry())
+	model, index, err := buildPDFModel(pages, registry)
 	if err != nil {
 		t.Fatal(err)
 	}
