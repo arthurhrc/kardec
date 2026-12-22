@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
 
 # Floor below which the test job fails. Current actual coverage is
 # tracked in CHANGELOG; the gate stays at the floor so a regression
