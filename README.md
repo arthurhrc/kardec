@@ -2,6 +2,10 @@
 
 Document-style PDFs in pure Go. Embedded fonts, no Docker, no system dependencies.
 
+<img src="docs/images/showcase.png" alt="A report rendered by Kardec, with a chart, a formula, a table and a footnote" width="640">
+
+The page above comes from [`examples/showcase`](examples/showcase/main.go).
+
 [![Go Reference](https://pkg.go.dev/badge/github.com/arthurhrc/kardec.svg)](https://pkg.go.dev/github.com/arthurhrc/kardec)
 [![CI](https://github.com/arthurhrc/kardec/actions/workflows/ci.yml/badge.svg)](https://github.com/arthurhrc/kardec/actions/workflows/ci.yml)
 [![Go Report Card](https://goreportcard.com/badge/github.com/arthurhrc/kardec)](https://goreportcard.com/report/github.com/arthurhrc/kardec)
@@ -49,7 +53,7 @@ Allan Kardec (1804-1869) was a French educator who took a body of
 scattered oral traditions and codified them into a structured written
 doctrine. The library does the equivalent for documents: a program
 assembles a flowing structure through a fluent Go API, and Kardec
-freezes it into a portable PDF that opens identically on every reader.
+freezes it into a portable PDF.
 The name is a nod to the act of codification.
 
 What that buys you in practice:
@@ -57,6 +61,26 @@ What that buys you in practice:
 - Flowing prose, headings, footnotes, tables, math, lists. Not a grid.
 - Single static binary. Liberation Sans / Serif, Carlito and JetBrains Mono ship inside (~7 MB, OFL).
 - Byte-reproducible output: same input plus a fixed clock, identical PDFs.
+- Output checked by other people's software, see [Verified output](#verified-output).
+
+## Verified output
+
+Every pull request renders a set of documents and hands them to independent
+tools. A failure in any of them fails the build.
+
+| Claim | Checked with |
+|---|---|
+| PDF/A-2b conformance | [veraPDF](https://verapdf.org) |
+| PDF/UA-1 conformance | veraPDF (its machine-checkable rules) |
+| Signatures are valid and cover the whole file | [pyHanko](https://github.com/MatthiasValvekens/pyHanko), strict mode |
+| A second signature keeps the first one valid | pyHanko |
+| AES-128 and AES-256 open with the right passwords only | MuPDF, QPDF |
+| No syntax errors, no lost text, every glyph maps to Unicode | QPDF, MuPDF, pypdf |
+| Subset fonts draw the same pixels as whole fonts | MuPDF |
+| Same input gives the same bytes | `cmd/reprocheck`, on Linux, macOS and Windows |
+
+The samples come from [`cmd/conformance`](cmd/conformance), and each CI run
+keeps them as an artifact.
 
 ## Comparison
 
@@ -79,8 +103,9 @@ go run ./examples/markdown           # CommonMark + GFM tables
 go run ./examples/invoice            # text/template + Markdown -> one PDF per record
 go run ./examples/image              # PNG embedded into the PDF
 go run ./examples/math               # LaTeX math subset (\frac, \sqrt, \sum, \int, greek)
+go run ./examples/showcase           # the report pictured above
 
-# Recent features (v0.19+)
+# More
 go run ./examples/svg                # SVG embed as vector Form XObject
 go run ./examples/encryption         # AES-128 with read-only permissions
 go run ./examples/watermark          # diagonal "DRAFT" overlay with alpha
@@ -97,8 +122,11 @@ go run ./examples/signature          # PKCS#7 detached signature via kardec/sign
 
 Document structure
 
-- Headings, paragraphs, lists, tables (borders + shading + colspan), images (JPEG / PNG / SVG),
-  page breaks, spacers, horizontal rules
+- Headings, paragraphs, lists, tables, images (JPEG / PNG / SVG), page breaks, spacers,
+  horizontal rules
+- Tables with borders, shading, cell padding, colspan and repeated headers; a row taller than the
+  page continues on the next one
+- Headings stay with the block that follows them (`Style.KeepWithNext`)
 - `KeepTogether(blocks...)` binds groups to a single page
 - Two-column section layout via `PageSetup.Columns`
 - Multi-section page setups (mix portrait, landscape, custom margins)
@@ -106,7 +134,7 @@ Document structure
 
 Inline content
 
-- Run decorations: `Bold`, `Italic`, `Underline`, `Strikethrough`, colored, sized
+- Run decorations: `Bold`, `Italic`, `Underline`, `Strikethrough`, `Colored`
 - Hyperlinks, named anchors, automatic PDF outline (sidebar bookmarks)
 - LaTeX math subset (`\frac`, `\sqrt`, `\sum`, `\int`, greek) — `Document.Math` (display) and `InlineMath` (Run-level)
 - CommonMark + GFM ingest with Markdown image embed
@@ -116,7 +144,7 @@ Cross-references and references
 - Auto figure / table numbering with `Label(name)` + `doc.Ref(label)` / `doc.RefPage(label)`
 - Numeric citations: `doc.Cite(key)` + `doc.Bibliography(entries...)`
 - Auto table of contents (clickable, resolved in a post-pass)
-- Footnotes with auto-numbering or custom markers
+- Footnotes with auto-numbering or custom markers, placed below the text that cites them
 - `Leader(left, right)` dotted rows; `SignatureBlock(name, role)` for contracts
 - `Clause(level, runs...)` hierarchical numbering for legal documents
 
@@ -126,19 +154,22 @@ Styling and layout
 - Section headers and footers with `{{page}}` / `{{totalPages}}` / `{{section}}` / `{{date}}` tokens
 - Decimal-point column alignment for currency / measurement tables
 - `Image.Caption(...)` auto-prefixed with the figure marker, kept-together with its image
-- Knuth-Liang hyphenation with bundled pattern sets: `en`, `pt-BR`, `es`, `fr`
+- Knuth-Liang hyphenation with bundled pattern sets: `en`, `pt-BR`, `es`, `fr`, chosen by `SetLanguage`
 - Optional Knuth-Plass optimum-fit line breaker
 
 Output
 
 - Byte-reproducible output via `Document.SetCreationDate(t)` (unsigned rendering)
-- Optional TTF font subsetting (~70 % size reduction)
-- PDF/A-2b conformance markers; OutputIntent + ICC profile when supplied
-- PDF/UA-1 strict tagging: per-block H1–H6 / P / Figure roles, `Table > TR > TD/TH` hierarchy, `Sect` groupings around H1 boundaries
-- AES-128 encryption + permissions (Standard Security Handler V=4 / R=4); strings + streams both encrypted (`/StrF /StdCF`)
+- Font subsetting, on by default: a two-letter document takes 16 KB
+- PDF/A-2b via `EnablePDFA`, with a built-in sRGB profile
+- PDF/UA-1 via `SetTagged`: structure tree with headings, tables, figures, formulas and links;
+  headers, footers and borders marked as decoration
+- AES-128 or AES-256 encryption with permissions; streams and strings are both encrypted
 - Per-page diagonal watermark with alpha blending
 - QR codes via `Document.QRCode` (vector Form XObject)
-- Unicode text via Type 0 / Identity-H font embedding — Δ, Σ, Cyrillic, CJK render correctly
+- Unicode text. The bundled fonts cover Latin, Greek and Cyrillic; for CJK and other scripts,
+  register a font with `RegisterFont`
+- `Warnings()` lists what did not come out as asked, such as characters the font does not have
 
 Companion subpackages
 
@@ -146,7 +177,8 @@ Companion subpackages
 - `kardec/httpx` — `WriteResponse(w, doc, filename)` for `net/http` handlers
 - `kardec/templates` — ready-made `Invoice` / `Certificate` / `Report` scaffolds
 - `kardec/chart` — pure-Go bar / line / pie chart renderer (SVG out)
-- `kardec/sign` — PKCS#7 detached signatures (Adobe-compatible, ICP-Brasil-ready)
+- `kardec/sign` — PKCS#7 detached signatures with RSA or ECDSA keys, in memory or behind a
+  `crypto.Signer` such as a smart card, HSM or cloud KMS
 
 CLI
 
@@ -158,10 +190,13 @@ Honest non-goals — if you need these, reach for another tool or
 contribute the support:
 
 - **Interactive form fields** (AcroForm beyond signatures). Use a dedicated signing flow.
+- **PAdES signature profiles and timestamps.** `kardec/sign` writes basic PKCS#7 signatures, and
+  they have not been tested against the ICP-Brasil validator.
+- **Cells that span rows.** Tables support colspan only.
+- **Kerning and ligatures.** Text is set with the plain advance widths of the font.
 - **Multi-script text shaping** for Arabic, Hebrew (RTL), Devanagari, Thai, Burmese. Kardec
   handles every Unicode codepoint the source TTF covers but does not run a shaping engine;
-  ligatures, complex marks, and bidi reordering are out of scope. CJK / Cyrillic /
-  Greek + Latin scripts render correctly.
+  complex marks and bidi reordering are out of scope.
 - **PDF/X (print-industry colour management)**. PDF/A-2b is the closest cousin and ships.
 - **Browser-style HTML/CSS rendering**. Use Gotenberg + LibreOffice when input is HTML.
 - **Live editing / WYSIWYG**. Kardec is one-pass programmatic generation, not a layout tool.
@@ -173,19 +208,6 @@ exposed at v1.0 stays signature-compatible through the v1.x line.
 Breaking changes need a v2.0 major bump. Internal packages
 (`internal/...`) remain unstable; callers reaching into them get
 whatever they deserve.
-
-| Range | What it brought |
-|---|---|
-| 0.1–0.5 | Core document model, multi-face fonts, tables, images, Markdown ingest, math subset, byte-reproducible output, font subsetting |
-| 0.6–0.11 | Cross-references, KeepTogether, footnotes, TOC, hyphenation, two-column layout, metadata setters, OutputIntent |
-| 0.12–0.14 | CI quality gates, reproducibility check, ToUnicode CMaps, clickable TOC |
-| 0.15–0.21 | OTF/CFF math glyphs, AES-128 encryption, PDF/UA-1 lite tagging, Knuth-Plass breaker, SVG embed, watermark, inline math |
-| 0.22 | API cleanup pass; Identity-H Unicode body text; per-block PDF/UA roles; encrypted strings |
-| 0.23 | Hyphenation pt/es/fr; background image; first-page + even-page header / footer; QR codes; table cell roles; `kardec/templates` |
-| 0.24 | PDF/UA strict: `Table > TR > TD/TH` nesting + `Sect` groupings |
-| 0.25 | `kardec/chart` — pure-Go bar / line / pie |
-| 0.26 | `kardec/sign` — PKCS#7 detached signatures |
-| **1.0 (current)** | **API frozen.** No code change from v0.26 — the surface is committed-stable. |
 
 Full release notes in [CHANGELOG.md](CHANGELOG.md).
 Design spec in [docs/RFC-001-dsl.md](docs/RFC-001-dsl.md).

@@ -8,9 +8,7 @@
 //	go run ./examples/hello
 //
 // hello.pdf is produced in the current directory; open it in Chrome,
-// Acrobat or pdftk to confirm. v0.1 embeds Liberation Sans Regular for
-// every text run; multi-face embedding (real bold / italic glyphs) lands
-// in v0.2.
+// Acrobat or any other reader.
 package main
 
 import (
@@ -30,7 +28,7 @@ func main() {
 			kardec.Text(" PDFs without containers or LibreOffice."),
 		).
 		Spacer(kardec.Pt(12)).
-		Paragraph(kardec.Italic("Renderer track wired — Layout integration coming next."))
+		Paragraph(kardec.Italic("This is the whole program: a heading, two paragraphs and a spacer."))
 
 	if err := doc.Err(); err != nil {
 		log.Fatalf("builder error: %v", err)

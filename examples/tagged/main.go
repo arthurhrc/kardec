@@ -24,7 +24,7 @@ func main() {
 		SetTitle("Tagged PDF Demo").
 		Heading(1, kardec.Text("Tagged PDF — accessibility-ready")).
 		Paragraph(
-			kardec.Text("This document opts in to PDF/UA-1 lite tagging via "),
+			kardec.Text("This document opts in to PDF/UA-1 tagging via "),
 			kardec.Text("SetTagged(\"en\"). Each heading carries an Hn role; "),
 			kardec.Text("each paragraph carries a P role; figures get the "),
 			kardec.Text("Figure role. Screen readers walk the structure tree "),
@@ -40,9 +40,9 @@ func main() {
 		Heading(2, kardec.Text("Conformance"))
 
 	doc.Paragraph(kardec.Text(
-		"v0.22 ships role-classified blocks (H1–H6, P, Figure). " +
-			"Strict PDF/UA-1 conformance still wants nested Sect groupings " +
-			"and table TR/TD/TH, queued for v0.22.x."))
+		"Tagged documents pass the PDF/UA-1 checks of veraPDF when they " +
+			"have a title, a language and a description for every image. " +
+			"Document.Warnings lists what is missing."))
 
 	if err := doc.Render("tagged.pdf"); err != nil {
 		log.Fatalf("render: %v", err)

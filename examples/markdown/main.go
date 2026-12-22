@@ -29,14 +29,15 @@ Body text flows through the same layout engine, so headings honor the
 
 - Headings 1 through 6
 - Bold, italic, and combined ` + "`bold-italic`" + ` runs
-- Unordered and ordered lists *(flattened to bullets in v0.1)*
+- Unordered and ordered lists, nested
 - Horizontal rules become page breaks
 - Code blocks render with the StyleCode named style
 
-## What is not (yet)
+- [Links](https://github.com/arthurhrc/kardec), clickable in the PDF
 
-- Inline links keep the visible text only — URL is dropped
-- Images render as TODO stubs (next milestone)
+## What is not
+
+- Raw HTML is dropped, and Document.Warnings says so
 
 ## Tables (GFM)
 

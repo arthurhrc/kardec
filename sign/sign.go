@@ -1,6 +1,5 @@
 // Package sign attaches a PKCS#7 detached signature to a
-// kardec-rendered PDF, producing a document Adobe Acrobat (and
-// every other PDF reader that respects signatures) reports as
+// kardec-rendered PDF, producing a document that PDF readers report as
 // "Signed by <X>".
 //
 // The package implements PDF 1.7 §12.8 "Digital Signatures": a

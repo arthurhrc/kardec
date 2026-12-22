@@ -8,6 +8,20 @@ and a sed-style codemod hint where one applies.
 The `// Deprecated:` doc-comment on each forwarder also points at the
 new name; gopls surfaces the migration target in your editor.
 
+## Unreleased — after v1.0.0
+
+Nothing to rename: code written for v1.0.0 compiles unchanged. The output
+does change; see "Changed output" in [CHANGELOG.md](CHANGELOG.md). To keep
+the previous look where it was a choice and not a bug:
+
+| Change | To undo it |
+|---|---|
+| Cell padding in tables with borders or shading | `.CellPadding(0, 0)` |
+| Fonts are subset | `doc.DisableFontSubsetting()` |
+| Headings stay with the next block | A heading style built without `KeepWithNext`, through `WithNamedStyle` |
+
+Files signed with v1.0.0 do not verify and must be signed again.
+
 ## v0.22 — v1.0 freeze cleanup
 
 v0.22 is the last v0.x minor before v1.0. It removes every

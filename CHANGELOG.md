@@ -2,10 +2,99 @@
 
 All notable changes to Kardec are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
-uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until
-`v1.0.0`, the public API is allowed to break between minor releases.
+uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+Suggested version: **1.1.0**. No public identifier was removed or changed
+signature; there are new ones, listed under Added.
+
+This release fixes features that did not work in 1.0.0: signatures did not
+verify, tables were drawn one line off, long table rows lost text, and pie
+charts were empty. Upgrading is recommended to everyone.
+
+### Changed output
+
+Same code, different PDF. Review documents with a fixed layout:
+
+- Text moves down by about one line, to where the margins say it starts.
+- Headings no longer stay alone at the bottom of a page, and footnotes no
+  longer cover the text, so page breaks can move.
+- Tables with borders or shading have cell padding (4pt and 2pt).
+  `CellPadding(0, 0)` restores the old spacing.
+- Fonts are subset. `DisableFontSubsetting` embeds them whole.
+- A newline inside a text run breaks the line.
+- `EnablePDFA` and `SetEncryption` together produce an encrypted file that
+  does not claim PDF/A, with a warning. PDF/A forbids encryption.
+
+### Fixed
+
+- **sign**: signatures verify. The content was hashed twice, and
+  `/ByteRange` included the delimiters of `/Contents`.
+- **sign**: signing no longer replaces the document catalog. In files with
+  more than ten objects it was overwritten with another object, and strict
+  readers such as pypdf and veraPDF could not open the result.
+- **sign**: signing twice keeps both signatures valid.
+- **sign**: encrypted input returns `ErrEncrypted` instead of a corrupt file,
+  and truncated input returns an error instead of panicking.
+- **tables**: text sits inside its row and header shading behind the header.
+- **tables**: a row taller than the page is split instead of cut off.
+- **tables**: repeated headers keep the header style.
+- **layout**: footnotes reserve their space and wrap.
+- **layout**: lists keep their indentation across pages, and wrapped lines
+  align with the text.
+- **layout**: `KeepTogether` no longer misplaces content in multi-column
+  pages.
+- **layout**: `Style.KeepWithNext`, `KeepTogether` and `PageBreakBefore` take
+  effect.
+- **layout**: no line runs past the margin, with either line breaker. Long
+  URLs wrap, and are not hyphenated.
+- **layout**: page numbers in the table of contents are aligned, and
+  `{{totalPages}}` leaves no gap.
+- **layout**: headers and footers keep color, links and decorations.
+- **layout**: `{{date}}` follows `SetCreationDate`.
+- **layout**: footnote markers are superscript.
+- **text**: words are spaced as measured. "AVATAR To" printed as "AVATARTo".
+- **text**: hyphenation follows the document language.
+- **math**: square roots, subscripts and denominators are placed correctly.
+- **chart**: pie charts draw their slices, and all charts show their text.
+- **chart**: line charts label the axis with the values actually plotted.
+- **svg**: text, arcs, smooth curves, transforms, `style` and `rgb()`.
+- **images**: grayscale and CMYK JPEGs show the right colors.
+- **images**: the page background is painted under borders and shading.
+- **PDF/A**: documents with links pass validation, and no external color
+  profile is needed.
+- **PDF/UA**: tagged documents pass validation, including
+  `examples/tagged`.
+- **encryption**: bookmark titles and the language are encrypted.
+- **metadata**: accented titles and bookmarks use the encoding PDF requires.
+- **templates**: the invoice table uses the page width.
+
+### Added
+
+- `sign.Options.Signer`, for keys in smart cards, HSMs and KMS, RSA or ECDSA;
+  `sign.ErrEncrypted`
+- `EncryptionOptions.Algorithm` with `EncryptAES128` and `EncryptAES256`
+- `TableBuilder.CellPadding`, `Table.CellPadding`
+- `ImageBuilder.Alt`, `Image.AltText`
+- `Document.SetLanguage`, `Document.Language`
+- `Document.AddWarning`; `Warnings` reports characters without a glyph and
+  what a tagged document lacks
+- `Run.WithText`
+- `cmd/conformance` and a CI job that checks output with veraPDF, pyHanko,
+  QPDF, MuPDF and pypdf
+
+### Performance
+
+- A 100-page report renders in about 0.3 s, down from 2.3 s or more, with a
+  quarter of the memory.
+- `kardec.New` no longer parses the bundled fonts each time.
+
+### Dependencies
+
+- `tdewolff/canvas` and its 22 indirect modules are gone. Four direct
+  dependencies remain, with no indirect ones.
+- The minimum Go version is 1.22, tested in CI. 1.0.0 required 1.26.
 
 ## [1.0.0] — API freeze
 

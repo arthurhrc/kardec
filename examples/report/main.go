@@ -7,9 +7,7 @@
 //
 //	go run ./examples/report
 //
-// Open it in Chrome / Acrobat / pdftk to confirm. The output is the
-// closest thing v0.1 has to a "real" document — the next milestone
-// (v0.2) lights up real bold and italic glyphs in addition to layout.
+// See ./examples/showcase for a report with charts, math and footnotes.
 package main
 
 import (
@@ -64,7 +62,7 @@ func main() {
 
 	// Cover.
 	doc.Heading(1, kardec.Text("Kardec Quarterly Report"))
-	doc.Paragraph(kardec.Text("Q4 2025 — Generated end-to-end by Kardec v0.1.0")).
+	doc.Paragraph(kardec.Text("Q4 2025 — Generated with Kardec")).
 		WithNamedStyle(kardec.StyleCaption)
 	doc.PageBreak()
 
