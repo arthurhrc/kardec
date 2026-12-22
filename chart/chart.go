@@ -6,9 +6,9 @@
 //
 // Three chart types ship in v0.25:
 //
-//   chart.Bar(data).Render(width, height)   — vertical bars + axis
-//   chart.Line(data).Render(width, height)  — connected points (multiple series)
-//   chart.Pie(data).Render(width, height)   — sectors with auto color palette
+//	chart.Bar(data).Render(width, height)   — vertical bars + axis
+//	chart.Line(data).Render(width, height)  — connected points (multiple series)
+//	chart.Pie(data).Render(width, height)   — sectors with auto color palette
 //
 // Each constructor returns a *ChartName carrying the data plus
 // optional knobs (Title, AxisLabel, Palette, …). Render produces

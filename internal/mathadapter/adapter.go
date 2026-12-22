@@ -141,7 +141,7 @@ func (a bigOpAdapter) Body() mathlayout.Expr   { return a.body }
 // WrapFont converts a typography.MathFont into the mathlayout.Font
 // shape. The two interfaces differ only in their Glyph type — the
 // adapter swaps unexported metric fields by re-asking the source font
-// at call time, which today re-queries the underlying *canvas.FontFace
+// at call time, which today re-queries the underlying font
 // per call.
 func WrapFont(f typography.MathFont) mathlayout.Font {
 	return fontAdapter{inner: f}

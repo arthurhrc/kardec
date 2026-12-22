@@ -2,10 +2,10 @@ package typography
 
 import (
 	"fmt"
+	"sync"
 	"unicode/utf8"
 
 	lmmath "github.com/go-fonts/latin-modern/lmmath"
-	"github.com/tdewolff/canvas"
 )
 
 // MathFont is the measurement-side abstraction for a math-quality font face.
@@ -54,45 +54,28 @@ type MathGlyph struct {
 	Rune rune
 }
 
-// latinModernMath wraps a *canvas.Font (loaded once, at construction
-// time) and serves it through the MathFont interface. Latin Modern Math
-// is the GUST-OFL math companion to Latin Modern Roman; it ships every
-// glyph the symbol fallback table references plus the OpenType MATH
-// table. The TTF/OTF bytes are obtained from the upstream
-// `github.com/go-fonts/latin-modern/lmmath` Go module via its embedded
-// `lmmath.TTF` byte slice — no disk I/O, no network at runtime.
+// latinModernMath serves Latin Modern Math, the GUST-OFL math companion to
+// Latin Modern Roman, through the MathFont interface. The OTF bytes are
+// embedded in the github.com/go-fonts/latin-modern/lmmath module.
 type latinModernMath struct {
-	font *canvas.Font
+	*face
 }
 
-// LatinModernMath returns a MathFont backed by the bundled Latin
-// Modern Math face. The OTF (~500 KB) is pulled from the
-// `github.com/go-fonts/latin-modern/lmmath` Go module — it ships the
-// font bytes via `lmmath.TTF` embedded with `//go:embed`, so the call
-// is allocation-only and never touches the filesystem at runtime.
-//
-// The returned MathFont caches the parsed `*canvas.Font`; callers
-// SHOULD reuse the value across atoms rather than calling
-// LatinModernMath repeatedly. The package's public surface
-// (`(*kardec.Document).MathFont`) memoises it for exactly that reason.
-func LatinModernMath() (MathFont, error) {
-	if len(lmmath.TTF) == 0 {
-		return nil, fmt.Errorf("typography: lmmath.TTF is empty (build issue)")
-	}
-	f, err := canvas.LoadFont(lmmath.TTF, 0, canvas.FontRegular)
+var parsedMath = sync.OnceValues(func() (*latinModernMath, error) {
+	f, err := newFace(lmmath.TTF)
 	if err != nil {
 		return nil, fmt.Errorf("typography: load Latin Modern Math: %w", err)
 	}
-	return &latinModernMath{font: f}, nil
-}
+	return &latinModernMath{f}, nil
+})
 
-// face builds a transient *canvas.FontFace at the requested size in
-// points. canvas.Face takes the size in points; TextWidth /
-// Metrics() return millimetres, which the Measure / AscentDescent
-// wrappers convert back to points via mmPerPoint. Mirrors the
-// (post-v0.21.1) behaviour of canvasFont.face.
-func (m *latinModernMath) face(sizePt float64) *canvas.FontFace {
-	return m.font.Face(sizePt, canvas.Black)
+// LatinModernMath returns the bundled math face, parsed once per process.
+func LatinModernMath() (MathFont, error) {
+	m, err := parsedMath()
+	if err != nil {
+		return nil, err
+	}
+	return m, nil
 }
 
 // GlyphFor implements MathFont. The lookup order is:
@@ -101,10 +84,6 @@ func (m *latinModernMath) face(sizePt float64) *canvas.FontFace {
 //     (`lookupLatexSymbol`). Unknown commands return false.
 //  2. Otherwise, decode the first rune of symbol and pass it through
 //     as a literal glyph (ASCII digits / letters / operators).
-//
-// The MathGlyph carries the resolved Rune; the unexported metric
-// fields are left zero — Measure / AscentDescent query the underlying
-// *canvas.FontFace at call time and remain authoritative.
 func (m *latinModernMath) GlyphFor(symbol string) (MathGlyph, bool) {
 	if symbol == "" {
 		return MathGlyph{}, false
@@ -123,28 +102,16 @@ func (m *latinModernMath) GlyphFor(symbol string) (MathGlyph, bool) {
 	return MathGlyph{Rune: r}, true
 }
 
-// Measure implements MathFont by delegating to FontFace.TextWidth on a
-// single-rune string. The canvas library reports widths in millimetres;
-// the result is converted back to points.
+// Measure implements MathFont.
 func (m *latinModernMath) Measure(g MathGlyph, sizePt float64) float64 {
 	if g.Rune == 0 {
 		return 0
 	}
-	return m.face(sizePt).TextWidth(string(g.Rune)) / mmPerPoint
+	return m.face.Measure(string(g.Rune), sizePt)
 }
 
-// AscentDescent implements MathFont. Per-glyph ascent/descent is not
-// trivially exposed by the canvas API, so this initial implementation
-// returns the font-wide ascent and absolute descent at sizePt — enough
-// for sub/superscript placement against a uniform baseline. Refinement
-// (per-glyph bbox via the OpenType `glyf` / `CFF` tables) is a follow-up
-// the layout track may request once super/subscript boxing is in place.
-func (m *latinModernMath) AscentDescent(g MathGlyph, sizePt float64) (float64, float64) {
-	mtx := m.face(sizePt).Metrics()
-	asc := mtx.Ascent / mmPerPoint
-	desc := mtx.Descent / mmPerPoint
-	if desc < 0 {
-		desc = -desc
-	}
-	return asc, desc
+// AscentDescent implements MathFont. It returns the font-wide extents,
+// enough for sub/superscript placement against a uniform baseline.
+func (m *latinModernMath) AscentDescent(_ MathGlyph, sizePt float64) (float64, float64) {
+	return m.face.Ascent(sizePt), m.face.Descent(sizePt)
 }

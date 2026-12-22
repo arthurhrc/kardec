@@ -28,4 +28,3 @@ func TestFootnoteWithMethodHonorsCustomMarker(t *testing.T) {
 		t.Errorf("body run = %q, want %q", got, "note body")
 	}
 }
-

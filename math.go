@@ -35,4 +35,3 @@ func (m Math) Display() bool { return m.display }
 func (d *Document) Math(src string) *Document {
 	return d.append(Math{source: src, display: true})
 }
-

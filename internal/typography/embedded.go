@@ -3,6 +3,7 @@ package typography
 import (
 	"embed"
 	"fmt"
+	"sync"
 )
 
 // FontsFS exposes the bundled TTF files as an embed.FS so callers and tests
@@ -57,30 +58,35 @@ var builtinFaces = []builtinFace{
 	{FamilyJetBrainsMono, Bold, true, "embedded/JetBrainsMono-BoldItalic.ttf"},
 }
 
-// LoadBuiltinFonts registers every bundled TTF face into reg. Faces whose
-// embedded payload is empty (a placeholder used while the real TTFs are
-// pending) are skipped silently so callers can run on a half-stubbed bundle.
-//
-// On any other error (parse failure, missing file) it returns the first
-// failure with a wrapping description naming the offending family.
+// parsedBuiltins parses the bundled faces once per process. Faces are
+// immutable, so every Document shares them.
+var parsedBuiltins = sync.OnceValues(func() ([]FaceRecord, error) {
+	out := make([]FaceRecord, 0, len(builtinFaces))
+	for _, b := range builtinFaces {
+		data, err := FontsFS.ReadFile(b.file)
+		if err != nil {
+			return nil, fmt.Errorf("typography: read builtin %s: %w", b.family, err)
+		}
+		f, err := newFace(data)
+		if err != nil {
+			return nil, fmt.Errorf("typography: parse builtin %s: %w", b.family, err)
+		}
+		out = append(out, FaceRecord{Family: b.family, Weight: b.weight, Italic: b.italic, Font: f, Bytes: data})
+	}
+	return out, nil
+})
+
+// LoadBuiltinFonts registers every bundled face into reg.
 func LoadBuiltinFonts(reg *Registry) error {
 	if reg == nil {
 		return fmt.Errorf("typography: nil registry")
 	}
-	for _, face := range builtinFaces {
-		data, err := FontsFS.ReadFile(face.file)
-		if err != nil {
-			// Missing file: treat as not-yet-bundled. Continue so the rest
-			// of the registry stays populated with what we do have.
-			continue
-		}
-		if len(data) == 0 {
-			// Placeholder file; skip until real TTF lands.
-			continue
-		}
-		if err := reg.Register(face.family, face.weight, face.italic, data); err != nil {
-			return fmt.Errorf("typography: register builtin %s: %w", face.family, err)
-		}
+	faces, err := parsedBuiltins()
+	if err != nil {
+		return err
+	}
+	for _, f := range faces {
+		reg.add(f.Family, f.Weight, f.Italic, f.Bytes, f.Font)
 	}
 	return nil
 }

@@ -1,7 +1,7 @@
 package typography
 
 import (
-	"github.com/tdewolff/canvas"
+	"github.com/arthurhrc/kardec/internal/sfnt"
 )
 
 // Font is the measurement-side abstraction the layout engine consumes. A Font
@@ -15,8 +15,7 @@ type Font interface {
 	Name() string
 
 	// Measure returns the advance width of text rendered at the given size.
-	// The returned value matches what the renderer will produce, modulo
-	// kerning quirks at glyph boundaries.
+	// The returned value matches what the renderer will produce.
 	Measure(text string, sizePt float64) float64
 
 	// Ascent returns the typographic ascent in points at the given size,
@@ -30,79 +29,60 @@ type Font interface {
 	// LineHeight returns the natural line height in points at the given
 	// size, which equals Ascent + Descent + LineGap from the font metrics.
 	LineHeight(sizePt float64) float64
+
+	// HasGlyph reports whether the font can draw r.
+	HasGlyph(r rune) bool
 }
 
-// canvasFont adapts a *canvas.Font (from github.com/tdewolff/canvas) to the
-// Font interface above. It builds a transient FontFace per measurement call
-// because FontFace caches size-dependent state.
+// face implements Font on top of a parsed SFNT. Widths are the sum of the
+// glyph advances, which is what the PDF viewer adds up when it draws the
+// string: the writer emits no kerning, so measuring with kerning would
+// leave the words of a line too close together.
 //
-// canvas.Face accepts size in PDF points; FontFace.TextWidth and the
-// metrics it exposes (Ascent, Descent, LineHeight) come back in
-// millimetres. The Measure / Ascent / Descent / LineHeight wrappers
-// below divide by mmPerPoint so every value the rest of Kardec sees is
-// in points — the unit the layout engine and PDF emit assume.
-//
-// (The size-input unit was wrong through v0.21: callers passed
-// `sizePt*mmPerPoint` to Face under the assumption canvas wanted mm.
-// That produced a font ~2.83x smaller than requested, advance widths
-// followed suit, and word-positions in the PDF were too tight — every
-// rendered document had visibly overlapping words. Fixed in v0.21.1.)
-type canvasFont struct {
-	f    *canvas.Font
-	name string
+// A face is immutable after construction and safe for concurrent use.
+type face struct {
+	f *sfnt.Font
 }
 
-// mmPerPoint is the conversion factor used to translate millimetre
-// measurements out of the canvas library back into PDF points.
-const mmPerPoint = 25.4 / 72.0
-
-// newCanvasFont parses ttf bytes via canvas.LoadFont and returns a Font.
-// The style argument lets callers preserve weight/italic information so
-// canvas can render faux-bold or faux-italic when an actual face is missing.
-func newCanvasFont(ttf []byte, style canvas.FontStyle) (Font, error) {
-	f, err := canvas.LoadFont(ttf, 0, style)
+func newFace(ttf []byte) (*face, error) {
+	f, err := sfnt.Parse(ttf)
 	if err != nil {
 		return nil, err
 	}
-	return &canvasFont{f: f, name: f.Name()}, nil
+	return &face{f: f}, nil
 }
 
-// face builds a FontFace at the requested size in points. canvas.Face
-// takes the size argument in points directly — empirically, M's
-// advance width on LiberationSans-Bold at Face(24) reports 7.05mm =
-// 20pt, which matches the OpenType advance for a 24pt M in that face.
-func (c *canvasFont) face(sizePt float64) *canvas.FontFace {
-	return c.f.Face(sizePt, canvas.Black)
+func (c *face) scale(units, sizePt float64) float64 {
+	return units * sizePt / float64(c.f.UnitsPerEm)
 }
 
 // Name implements Font.
-func (c *canvasFont) Name() string { return c.name }
+func (c *face) Name() string { return c.f.PostScriptName }
 
-// Measure implements Font by delegating to FontFace.TextWidth, which returns
-// millimeters; the result is converted back to points.
-func (c *canvasFont) Measure(text string, sizePt float64) float64 {
-	if text == "" {
-		return 0
+// Measure implements Font.
+func (c *face) Measure(text string, sizePt float64) float64 {
+	units := 0
+	for _, r := range text {
+		units += int(c.f.Advance(c.f.GlyphID(r)))
 	}
-	return c.face(sizePt).TextWidth(text) / mmPerPoint
+	return c.scale(float64(units), sizePt)
 }
 
 // Ascent implements Font.
-func (c *canvasFont) Ascent(sizePt float64) float64 {
-	return c.face(sizePt).Metrics().Ascent / mmPerPoint
+func (c *face) Ascent(sizePt float64) float64 {
+	return c.scale(float64(c.f.LineAscent), sizePt)
 }
 
-// Descent implements Font. Canvas reports descent as a negative value below
-// the baseline; the Font interface promises an absolute distance.
-func (c *canvasFont) Descent(sizePt float64) float64 {
-	d := c.face(sizePt).Metrics().Descent / mmPerPoint
-	if d < 0 {
-		return -d
-	}
-	return d
+// Descent implements Font.
+func (c *face) Descent(sizePt float64) float64 {
+	return c.scale(-float64(c.f.LineDescent), sizePt)
 }
 
 // LineHeight implements Font.
-func (c *canvasFont) LineHeight(sizePt float64) float64 {
-	return c.face(sizePt).Metrics().LineHeight / mmPerPoint
+func (c *face) LineHeight(sizePt float64) float64 {
+	units := int(c.f.LineAscent) - int(c.f.LineDescent) + int(c.f.LineGap)
+	return c.scale(float64(units), sizePt)
 }
+
+// HasGlyph implements Font.
+func (c *face) HasGlyph(r rune) bool { return c.f.GlyphID(r) != 0 }

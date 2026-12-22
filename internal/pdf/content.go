@@ -3,6 +3,8 @@ package pdf
 import (
 	"bytes"
 	"fmt"
+
+	"github.com/arthurhrc/kardec/internal/sfnt"
 )
 
 // buildContentStream renders a Page's text items and image draws into
@@ -220,14 +222,11 @@ func emitTextItem(buf *bytes.Buffer, it TextItem, fonts []*fontHandle) {
 // come from the cmap parsed at font-load time; runes the cmap
 // doesn't cover collapse to glyph 0 (.notdef), the conventional
 // missing-glyph slot.
-func encodeCFFHex(runes []rune, m *ttfMetrics) string {
+func encodeCFFHex(runes []rune, m *sfnt.Font) string {
 	var b []byte
 	b = append(b, '<')
 	for _, r := range runes {
-		gid := uint16(0)
-		if g, ok := m.CmapUnicode[uint32(r)]; ok {
-			gid = g
-		}
+		gid := m.GlyphID(r)
 		b = append(b,
 			hexNibble(byte(gid>>12)),
 			hexNibble(byte((gid>>8)&0x0F)),

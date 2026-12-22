@@ -1,4 +1,7 @@
-package pdf
+// Package sfnt reads the TrueType / OpenType tables Kardec needs. Text
+// measurement and PDF emission share this parser, so the widths used to
+// lay a line out are exactly the widths written to the file.
+package sfnt
 
 import (
 	"encoding/binary"
@@ -6,13 +9,13 @@ import (
 	"fmt"
 )
 
-// ttfMetrics is the minimal slice of TrueType font metadata the writer
-// needs to assemble a /FontDescriptor and a simple-font /Widths array.
+// Font is the slice of font metadata Kardec needs to measure text and to
+// assemble a PDF /FontDescriptor and widths array.
 //
 // All values are in font design units (1/UnitsPerEm). The Writer scales
 // them to 1/1000 em (the unit PDF uses for /Widths and the FontDescriptor)
 // at emission time.
-type ttfMetrics struct {
+type Font struct {
 	UnitsPerEm uint16
 	XMin       int16
 	YMin       int16
@@ -22,6 +25,10 @@ type ttfMetrics struct {
 	Ascent    int16 // OS/2 sTypoAscender (preferred) or hhea ascent
 	Descent   int16 // OS/2 sTypoDescender (preferred) or hhea descent
 	CapHeight int16 // OS/2 sCapHeight (0 if absent)
+
+	// LineAscent, LineDescent and LineGap are the hhea metrics that
+	// drive line layout; LineDescent is negative below the baseline.
+	LineAscent, LineDescent, LineGap int16
 
 	ItalicAngle  float64 // post.italicAngle, fixed16.16
 	StemV        int16   // not in TTF; the writer fills a heuristic
@@ -53,7 +60,7 @@ type ttfMetrics struct {
 	CFFData []byte
 }
 
-// parseTTF extracts ttfMetrics from a TrueType / OpenType file. The
+// Parse extracts Font from a TrueType / OpenType file. The
 // implementation tolerates unknown tables and returns whatever it
 // managed to read, defaulting missing fields to safe values — consumer
 // code (the writer) survives a partial parse with a less-accurate but
@@ -63,29 +70,29 @@ type ttfMetrics struct {
 //   - 0x00010000: classic TrueType (glyf outlines)
 //   - 'true':     legacy Apple TrueType
 //   - 'OTTO':     OpenType with CFF outlines — populates m.CFFData
-//                 from the 'CFF ' table so the writer can embed via
-//                 FontFile3 / Subtype /CIDFontType0C.
+//     from the 'CFF ' table so the writer can embed via
+//     FontFile3 / Subtype /CIDFontType0C.
 //
 // m.IsCFF reports whether the scaler indicated CFF outlines, so the
 // emit path can choose Type 0 + CIDFontType0 instead of simple
 // /Subtype /TrueType.
-func parseTTF(data []byte) (*ttfMetrics, error) {
+func Parse(data []byte) (*Font, error) {
 	if len(data) < 12 {
-		return nil, errors.New("pdf/ttf: file too short for offset table")
+		return nil, errors.New("sfnt: file too short for offset table")
 	}
 	scaler := binary.BigEndian.Uint32(data[0:4])
 	const (
-		scalerTrueType  = 0x00010000
+		scalerTrueType   = 0x00010000
 		scalerTrueLegacy = 0x74727565 // 'true'
 		scalerOTTO       = 0x4F54544F // 'OTTO'
 	)
 	if scaler != scalerTrueType && scaler != scalerTrueLegacy && scaler != scalerOTTO {
-		return nil, fmt.Errorf("pdf/ttf: unsupported scaler 0x%08x", scaler)
+		return nil, fmt.Errorf("sfnt: unsupported scaler 0x%08x", scaler)
 	}
 	isCFF := scaler == scalerOTTO
 	numTables := int(binary.BigEndian.Uint16(data[4:6]))
 	if len(data) < 12+numTables*16 {
-		return nil, errors.New("pdf/ttf: truncated table directory")
+		return nil, errors.New("sfnt: truncated table directory")
 	}
 
 	tables := make(map[string][]byte, numTables)
@@ -95,12 +102,12 @@ func parseTTF(data []byte) (*ttfMetrics, error) {
 		off := binary.BigEndian.Uint32(entry[8:12])
 		ln := binary.BigEndian.Uint32(entry[12:16])
 		if uint64(off)+uint64(ln) > uint64(len(data)) {
-			return nil, fmt.Errorf("pdf/ttf: table %q overflows file", tag)
+			return nil, fmt.Errorf("sfnt: table %q overflows file", tag)
 		}
 		tables[tag] = data[off : off+ln]
 	}
 
-	m := &ttfMetrics{
+	m := &Font{
 		StemV:       80, // generic upright sans heuristic
 		CmapUnicode: make(map[uint32]uint16),
 		IsCFF:       isCFF,
@@ -130,6 +137,8 @@ func parseTTF(data []byte) (*ttfMetrics, error) {
 	if hhea, ok := tables["hhea"]; ok && len(hhea) >= 36 {
 		hheaAscent = int16(binary.BigEndian.Uint16(hhea[4:6]))
 		hheaDescent = int16(binary.BigEndian.Uint16(hhea[6:8]))
+		m.LineAscent, m.LineDescent = hheaAscent, hheaDescent
+		m.LineGap = int16(binary.BigEndian.Uint16(hhea[8:10]))
 		numHMetrics = binary.BigEndian.Uint16(hhea[34:36])
 	}
 	m.Ascent = hheaAscent
@@ -186,6 +195,23 @@ func parseTTF(data []byte) (*ttfMetrics, error) {
 	}
 
 	return m, nil
+}
+
+// GlyphID returns the glyph for r, or 0 (.notdef) when the font does not
+// cover it.
+func (f *Font) GlyphID(r rune) uint16 { return f.CmapUnicode[uint32(r)] }
+
+// Advance returns the advance width of gid in design units. Glyphs past
+// the end of hmtx share the last recorded advance.
+func (f *Font) Advance(gid uint16) uint16 {
+	n := len(f.AdvanceWidth)
+	if n == 0 {
+		return 0
+	}
+	if int(gid) >= n {
+		return f.AdvanceWidth[n-1]
+	}
+	return f.AdvanceWidth[gid]
 }
 
 // parseCmapFormat4 walks the cmap header looking for a Windows Unicode BMP

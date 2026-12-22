@@ -27,7 +27,7 @@ func parsePath(d string) ([]pathCmd, error) {
 		return nil, nil
 	}
 	var out []pathCmd
-	var cx, cy float64        // current point in absolute coords
+	var cx, cy float64               // current point in absolute coords
 	var subStartX, subStartY float64 // start of current subpath (for Z)
 	var lastCmd byte
 	i := 0

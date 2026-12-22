@@ -397,4 +397,3 @@ func computeColumnWidths(cols []kardec.Column, available float64) []float64 {
 	}
 	return out
 }
-

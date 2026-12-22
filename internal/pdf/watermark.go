@@ -73,15 +73,7 @@ func watermarkTextWidth(s string, fh *fontHandle, fontSize float64) float64 {
 	scale := fontSize / float64(fh.Metrics.UnitsPerEm)
 	var advance float64
 	for _, r := range s {
-		gid := uint16(0)
-		if g, ok := fh.Metrics.CmapUnicode[uint32(r)]; ok {
-			gid = g
-		}
-		if int(gid) < len(fh.Metrics.AdvanceWidth) {
-			advance += float64(fh.Metrics.AdvanceWidth[gid]) * scale
-		} else {
-			advance += fontSize * 0.55
-		}
+		advance += float64(fh.Metrics.Advance(fh.Metrics.GlyphID(r))) * scale
 	}
 	return advance
 }

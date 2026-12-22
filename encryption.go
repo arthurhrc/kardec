@@ -36,14 +36,14 @@ type EncryptionOptions struct {
 // bits per PDF 1.7 §7.6.3.2 Table 22. Each field maps to a single
 // bit; the zero value denies everything.
 type Permissions struct {
-	Print              bool // bit 3 — basic print resolution
-	Modify             bool // bit 4 — modify document contents
-	Copy               bool // bit 5 — extract text / images
-	Annotate           bool // bit 6 — add comments / annotations
-	FillForms          bool // bit 9 — fill interactive form fields
-	AccessibilityCopy  bool // bit 10 — extract for accessibility
-	AssembleDocument   bool // bit 11 — rotate / insert / delete pages
-	PrintHighRes       bool // bit 12 — high-resolution print
+	Print             bool // bit 3 — basic print resolution
+	Modify            bool // bit 4 — modify document contents
+	Copy              bool // bit 5 — extract text / images
+	Annotate          bool // bit 6 — add comments / annotations
+	FillForms         bool // bit 9 — fill interactive form fields
+	AccessibilityCopy bool // bit 10 — extract for accessibility
+	AssembleDocument  bool // bit 11 — rotate / insert / delete pages
+	PrintHighRes      bool // bit 12 — high-resolution print
 }
 
 // AllPermissions grants every standard permission. Useful when the
@@ -95,7 +95,6 @@ func (d *Document) SetEncryption(opts EncryptionOptions) *Document {
 	}
 	return d
 }
-
 
 // permissionBits packs a Permissions struct into the signed int32
 // the PDF /P entry expects. The base value sets the reserved-must-

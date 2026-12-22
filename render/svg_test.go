@@ -22,9 +22,9 @@ func TestSVGImageEmbedsAsFormXObject(t *testing.T) {
 		t.Fatalf("Bytes: %v", err)
 	}
 	for _, want := range []string{
-		"/Subtype /Form",   // Form XObject (vs /Subtype /Image)
-		"/BBox [",          // bounding box
-		"/Im0 Do",          // page invokes the form
+		"/Subtype /Form", // Form XObject (vs /Subtype /Image)
+		"/BBox [",        // bounding box
+		"/Im0 Do",        // page invokes the form
 	} {
 		if !bytes.Contains(out, []byte(want)) {
 			t.Errorf("SVG marker %q missing from PDF byte stream", want)
@@ -47,6 +47,3 @@ func TestImageFormatDetectsSVG(t *testing.T) {
 		t.Fatalf("doc.Err: %v", err)
 	}
 }
-
-
-

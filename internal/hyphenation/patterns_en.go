@@ -18,24 +18,24 @@ package hyphenation
 // hyph-en-us.tex (each line is one raw pattern).
 var enUSPatterns = map[string]string{
 	// Prefixes (anchor with leading ".")
-	".pre":    ".pre3",
-	".re":     ".re2",
-	".un":     ".un3",
-	".in":     ".in3",
-	".im":     ".im3",
-	".dis":    ".dis3",
-	".mis":    ".mis3",
-	".non":    ".non3",
-	".sub":    ".sub3",
-	".sup":    ".sup3",
-	".pro":    ".pro2",
-	".con":    ".con3",
-	".inter":  ".inter4",
-	".over":   ".over4",
-	".under":  ".under4",
-	".trans":  ".trans4",
-	".counter":".counter5",
-	".super":  ".super5",
+	".pre":     ".pre3",
+	".re":      ".re2",
+	".un":      ".un3",
+	".in":      ".in3",
+	".im":      ".im3",
+	".dis":     ".dis3",
+	".mis":     ".mis3",
+	".non":     ".non3",
+	".sub":     ".sub3",
+	".sup":     ".sup3",
+	".pro":     ".pro2",
+	".con":     ".con3",
+	".inter":   ".inter4",
+	".over":    ".over4",
+	".under":   ".under4",
+	".trans":   ".trans4",
+	".counter": ".counter5",
+	".super":   ".super5",
 
 	// Suffixes (anchor with trailing ".")
 	"tion.": "3tion.",
@@ -57,19 +57,19 @@ var enUSPatterns = map[string]string{
 	"hood.": "3hood.",
 
 	// Consonant pairs — break between identical doubled consonants
-	"bb":  "1bb",
-	"cc":  "1cc",
-	"dd":  "1dd",
-	"ff":  "1ff",
-	"gg":  "1gg",
-	"ll":  "1ll",
-	"mm":  "1mm",
-	"nn":  "1nn",
-	"pp":  "1pp",
-	"rr":  "1rr",
-	"ss":  "1ss",
-	"tt":  "1tt",
-	"zz":  "1zz",
+	"bb": "1bb",
+	"cc": "1cc",
+	"dd": "1dd",
+	"ff": "1ff",
+	"gg": "1gg",
+	"ll": "1ll",
+	"mm": "1mm",
+	"nn": "1nn",
+	"pp": "1pp",
+	"rr": "1rr",
+	"ss": "1ss",
+	"tt": "1tt",
+	"zz": "1zz",
 
 	// Vowel-consonant-vowel splits (V|C+V form)
 	"a1bo": "a1bo",
@@ -112,26 +112,26 @@ var enUSPatterns = map[string]string{
 	"a1vi": "a1vi",
 
 	// Common English root patterns
-	"omput":  "om3put",
-	"abbi":   "ab3bi",
-	"appy":   "ap3py",
-	"ettle":  "et3tle",
-	"ottle":  "ot3tle",
-	"affle":  "af3fle",
-	"otto":   "ot3to",
-	"isten":  "is3ten",
-	"aster":  "as3ter",
+	"omput": "om3put",
+	"abbi":  "ab3bi",
+	"appy":  "ap3py",
+	"ettle": "et3tle",
+	"ottle": "ot3tle",
+	"affle": "af3fle",
+	"otto":  "ot3to",
+	"isten": "is3ten",
+	"aster": "as3ter",
 
 	// Suffix-leading patterns
-	"a1tion":  "a1tion",
-	"e1tion":  "e1tion",
-	"i1tion":  "i1tion",
-	"o1tion":  "o1tion",
-	"u1tion":  "u1tion",
+	"a1tion": "a1tion",
+	"e1tion": "e1tion",
+	"i1tion": "i1tion",
+	"o1tion": "o1tion",
+	"u1tion": "u1tion",
 
 	// .word. exact-match overrides for a few trouble cases
-	".the.":     ".the.", // 3-letter, no break possible (length guard does this)
-	".comput":   ".com5put",
+	".the.":   ".the.", // 3-letter, no break possible (length guard does this)
+	".comput": ".com5put",
 }
 
 // extraPatterns holds caller-supplied patterns merged on top of the

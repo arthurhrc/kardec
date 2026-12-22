@@ -93,9 +93,9 @@ type PlacedItem struct {
 	// one /TR; cells in the same column don't aggregate (PDF/UA
 	// nests /TD under /TR, not /TR under columns). TableSeq lets
 	// multiple tables on the same page disambiguate (1, 2, …).
-	TableID  int
-	RowIdx   int
-	ColIdx   int
+	TableID int
+	RowIdx  int
+	ColIdx  int
 
 	// X and Y are the top-left coordinates of the item, in PDF points,
 	// relative to the page's top-left corner.

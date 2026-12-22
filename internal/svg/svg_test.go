@@ -33,10 +33,10 @@ func TestConvertRectEmitsRectAndFillOps(t *testing.T) {
 	}
 	s := string(stream)
 	for _, want := range []string{
-		" re",       // rectangle path operator
-		" rg",       // nonstroking fill RGB
-		"1.000000",  // red channel = 1.0
-		"\nf\n",     // fill-only paint
+		" re",      // rectangle path operator
+		" rg",      // nonstroking fill RGB
+		"1.000000", // red channel = 1.0
+		"\nf\n",    // fill-only paint
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("rect output missing %q\nGot: %s", want, s)

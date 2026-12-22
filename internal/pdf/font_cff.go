@@ -3,6 +3,8 @@ package pdf
 import (
 	"fmt"
 	"strings"
+
+	"github.com/arthurhrc/kardec/internal/sfnt"
 )
 
 // emitCFFFont writes the indirect-object set required for a Type 0
@@ -25,7 +27,7 @@ import (
 // The math font path (Latin Modern Math) is the canonical user.
 // Generic OTF fonts callers register via Document.RegisterFont
 // flow through the same code.
-func emitCFFFont(ow *objectWriter, idx int, font EmbeddedFont, metrics *ttfMetrics, psName string) (*fontHandle, error) {
+func emitCFFFont(ow *objectWriter, idx int, font EmbeddedFont, metrics *sfnt.Font, psName string) (*fontHandle, error) {
 	if len(metrics.CFFData) == 0 {
 		return nil, fmt.Errorf("pdf: font %q: OTTO scaler but no 'CFF ' table found", font.Name)
 	}
@@ -114,7 +116,7 @@ func emitCFFFont(ow *objectWriter, idx int, font EmbeddedFont, metrics *ttfMetri
 // `cid [w1 w2 w3 ...]` means glyph cid has width w1, cid+1 has w2,
 // etc. We emit one such entry per advance-width chunk seen in the
 // metrics (typically a single contiguous run from glyph 0).
-func buildCFFWidthArray(m *ttfMetrics, scale func(int16) int) string {
+func buildCFFWidthArray(m *sfnt.Font, scale func(int16) int) string {
 	if len(m.AdvanceWidth) == 0 {
 		return "[]"
 	}
@@ -134,7 +136,7 @@ func buildCFFWidthArray(m *ttfMetrics, scale func(int16) int) string {
 // inverts the cmap (codepoint → glyph) into a glyph → codepoint
 // mapping the PDF reader uses for text extraction. Returns the
 // indirect-object ID.
-func emitCFFToUnicodeCMap(ow *objectWriter, m *ttfMetrics) int {
+func emitCFFToUnicodeCMap(ow *objectWriter, m *sfnt.Font) int {
 	// Build glyph-id → codepoint (first one wins on glyph reuse;
 	// multiple codepoints sharing a glyph is fine for our purposes
 	// because the math font uses 1:1 mapping).
