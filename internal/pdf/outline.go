@@ -45,7 +45,7 @@ func emitOutlineLevel(ow *objectWriter, parentID int, entries []OutlineEntry, pa
 		}
 		var buf bytes.Buffer
 		fmt.Fprintf(&buf, "<< /Title %s /Parent %s",
-			escapeLiteralString(e.Title), ref(parentID))
+			ow.textString(ids[i], e.Title), ref(parentID))
 		if i > 0 {
 			fmt.Fprintf(&buf, " /Prev %s", ref(ids[i-1]))
 		}

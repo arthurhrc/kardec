@@ -99,7 +99,13 @@ func renderImpl(d *kardec.Document, w io.Writer) error {
 		applyFontSubset(model.Fonts, pages, fontIdx)
 	}
 	if d.PDFAEnabled() {
-		model.PDFA = true
+		if _, encrypted := d.Encryption(); encrypted {
+			// Keep the protection the caller asked for and do not
+			// claim a conformance the file cannot have.
+			d.AddWarning("PDF/A forbids encryption: the document was encrypted and not marked as PDF/A")
+		} else {
+			model.PDFA = true
+		}
 	}
 	if profile, n := d.ICCProfile(); len(profile) > 0 {
 		model.ICCProfile = profile

@@ -1,5 +1,17 @@
 package kardec
 
+// AddWarning records a non-fatal advisory, ignoring exact repeats. The
+// renderer uses it to report output that differs from what was asked for,
+// so check Warnings after rendering as well as after building.
+func (d *Document) AddWarning(msg string) {
+	for _, w := range d.warnings {
+		if w == msg {
+			return
+		}
+	}
+	d.warnings = append(d.warnings, msg)
+}
+
 // Warnings returns the document's accumulated non-fatal advisories
 // in source order. Each entry is a human-readable sentence the
 // builder pipeline produced when it could not render a piece of

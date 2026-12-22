@@ -101,3 +101,20 @@ func TestEncryptionRoundtripViaAccessor(t *testing.T) {
 		t.Errorf("Modify should be false")
 	}
 }
+
+func TestEncryptedDocumentDoesNotClaimPDFA(t *testing.T) {
+	doc := kardec.New(kardec.PageA4, kardec.MarginsNormal).
+		EnablePDFA().
+		SetEncryption(kardec.EncryptionOptions{UserPassword: "u"}).
+		Heading(1, kardec.Text("x"))
+	out, err := render.Bytes(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(out, []byte("/Metadata")) || !bytes.Contains(out, []byte("/Encrypt")) {
+		t.Error("want an encrypted file without PDF/A metadata")
+	}
+	if len(doc.Warnings()) != 1 {
+		t.Errorf("Warnings() = %q, want one entry", doc.Warnings())
+	}
+}
