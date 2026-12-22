@@ -53,7 +53,7 @@ func emitChromeRow(
 			x += t.width
 			continue
 		}
-		cur.items = append(cur.items, PlacedItem{
+		cur.add(PlacedItem{
 			X:     kardec.Pt(x),
 			Y:     kardec.Pt(y),
 			Text:  t.text,

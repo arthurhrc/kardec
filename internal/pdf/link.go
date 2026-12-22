@@ -20,12 +20,13 @@ import (
 // annotation's per-object key so confidential URLs (private
 // staging hosts, internal tooling links) stay confidential under
 // document encryption.
-func emitLinkAnnots(ow *objectWriter, p Page) []int {
-	if len(p.Links) == 0 {
-		return nil
-	}
-	ids := make([]int, 0, len(p.Links))
-	for _, ln := range p.Links {
+//
+// In a tagged page each annotation also gets a description and a
+// /StructParent key, numbered from firstKey, that leads back to its
+// structure element.
+func emitLinkAnnots(ow *objectWriter, p Page, tagged bool, firstKey int) []annotRef {
+	var refs []annotRef
+	for i, ln := range p.Links {
 		// Pre-allocate the annotation ID so the URI's per-object
 		// encryption key is derived correctly. allocAndWrite
 		// would defer the ID until the body is built; we need it
@@ -49,16 +50,31 @@ func emitLinkAnnots(ow *objectWriter, p Page) []int {
 			// Empty link annotation is degenerate; skip.
 			continue
 		}
+		annot := annotRef{id: annotID, link: i + 1, key: firstKey + len(refs)}
+		// /F 4 (Print) is mandatory in PDF/A.
 		body := fmt.Sprintf(
-			"<< /Type /Annot /Subtype /Link /Border [0 0 0] "+
-				"/Rect [%.4f %.4f %.4f %.4f] /A %s >>",
+			"<< /Type /Annot /Subtype /Link /F 4 /Border [0 0 0] "+
+				"/Rect [%.4f %.4f %.4f %.4f] /A %s",
 			ln.X, ln.Y, ln.X+ln.W, ln.Y+ln.H,
 			action,
 		)
-		ow.writeObject(annotID, body)
-		ids = append(ids, annotID)
+		if tagged {
+			text := ln.Text
+			if text == "" {
+				text = ln.URI + ln.DestName
+			}
+			body += fmt.Sprintf(" /Contents %s /StructParent %d", ow.textString(annotID, text), annot.key)
+		}
+		ow.writeObject(annotID, body+" >>")
+		refs = append(refs, annot)
 	}
-	return ids
+	return refs
+}
+
+// annotRef is an emitted link annotation: its object, the 1-based index
+// of its LinkAnnot in the page, and its key in the ParentTree.
+type annotRef struct {
+	id, link, key int
 }
 
 // asciiURI percent-encodes the non-ASCII bytes of uri; a PDF /URI entry is
@@ -79,17 +95,17 @@ func asciiURI(uri string) string {
 // list of annotation IDs assembled for a page. Returns the empty
 // string when no annotations exist so the page dictionary omits the
 // key entirely.
-func renderAnnotsArray(ids []int) string {
-	if len(ids) == 0 {
+func renderAnnotsArray(annots []annotRef) string {
+	if len(annots) == 0 {
 		return ""
 	}
 	var buf bytes.Buffer
 	buf.WriteString(" /Annots [")
-	for i, id := range ids {
+	for i, a := range annots {
 		if i > 0 {
 			buf.WriteByte(' ')
 		}
-		buf.WriteString(ref(id))
+		buf.WriteString(ref(a.id))
 	}
 	buf.WriteString("]")
 	return buf.String()

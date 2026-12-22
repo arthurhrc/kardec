@@ -8,17 +8,9 @@ import (
 	"time"
 )
 
-// emitPDFAMetadata writes an XMP metadata stream declaring PDF/A-2b
-// conformance and returns its indirect-object ID. The catalog
-// references this object via a /Metadata entry.
-//
-// The XMP packet declares the canonical PDF/A namespace tags
-// (pdfaid:part=2, pdfaid:conformance=B) plus a small set of
-// dc:title / dc:creator entries derived from doc metadata. PDF/A
-// requires the document-info /CreationDate to be mirrored here in
-// xmp:CreateDate (ISO-8601 form); the supplied now is used so the
-// timestamps line up.
-func emitPDFAMetadata(ow *objectWriter, doc Document, now time.Time) int {
+// emitXMPMetadata writes the XMP metadata stream the catalog references as
+// /Metadata and returns its object ID.
+func emitXMPMetadata(ow *objectWriter, doc Document, now time.Time) int {
 	xmp := buildXMPPacket(doc, now)
 	id := ow.allocID()
 	dict := fmt.Sprintf("/Type /Metadata /Subtype /XML /Length %d", len(xmp))
@@ -26,10 +18,27 @@ func emitPDFAMetadata(ow *objectWriter, doc Document, now time.Time) int {
 	return id
 }
 
-// buildXMPPacket assembles the XMP packet body. Kept verbatim and
-// minimal — strict PDF/A-2b validators want a specific set of
-// rdf:Description blocks and namespace declarations; this packet
-// matches the layout most off-the-shelf XMP-aware tools produce.
+// pdfuaSchema declares the pdfuaid namespace. PDF/A only accepts
+// properties outside its predefined schemas when the file describes them.
+const pdfuaSchema = `<rdf:Description rdf:about=""` +
+	` xmlns:pdfaExtension="http://www.aiim.org/pdfa/ns/extension/"` +
+	` xmlns:pdfaSchema="http://www.aiim.org/pdfa/ns/schema#"` +
+	` xmlns:pdfaProperty="http://www.aiim.org/pdfa/ns/property#">` +
+	`<pdfaExtension:schemas><rdf:Bag><rdf:li rdf:parseType="Resource">` +
+	`<pdfaSchema:schema>PDF/UA identification schema</pdfaSchema:schema>` +
+	`<pdfaSchema:namespaceURI>http://www.aiim.org/pdfua/ns/id/</pdfaSchema:namespaceURI>` +
+	`<pdfaSchema:prefix>pdfuaid</pdfaSchema:prefix>` +
+	`<pdfaSchema:property><rdf:Seq><rdf:li rdf:parseType="Resource">` +
+	`<pdfaProperty:name>part</pdfaProperty:name>` +
+	`<pdfaProperty:valueType>Integer</pdfaProperty:valueType>` +
+	`<pdfaProperty:category>internal</pdfaProperty:category>` +
+	`<pdfaProperty:description>PDF/UA part number</pdfaProperty:description>` +
+	`</rdf:li></rdf:Seq></pdfaSchema:property>` +
+	`</rdf:li></rdf:Bag></pdfaExtension:schemas></rdf:Description>`
+
+// buildXMPPacket assembles the XMP packet: the PDF/A and PDF/UA
+// identifiers that apply, plus the document metadata, which must match
+// the /Info dictionary.
 func buildXMPPacket(doc Document, now time.Time) string {
 	createDate := now.UTC().Format("2006-01-02T15:04:05Z")
 	title := xmpEscape(doc.Title)
@@ -44,10 +53,16 @@ func buildXMPPacket(doc Document, now time.Time) string {
 	b.WriteString(` xmlns:dc="http://purl.org/dc/elements/1.1/"`)
 	b.WriteString(` xmlns:pdf="http://ns.adobe.com/pdf/1.3/"`)
 	b.WriteString(` xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/"`)
+	b.WriteString(` xmlns:pdfuaid="http://www.aiim.org/pdfua/ns/id/"`)
 	b.WriteString(` xmlns:xmp="http://ns.adobe.com/xap/1.0/">`)
-	b.WriteString(`<pdfaid:part>2</pdfaid:part>`)
-	b.WriteString(`<pdfaid:conformance>B</pdfaid:conformance>`)
-	b.WriteString(`<pdf:Producer>Kardec PDF Writer v0.11</pdf:Producer>`)
+	if doc.PDFA {
+		b.WriteString(`<pdfaid:part>2</pdfaid:part>`)
+		b.WriteString(`<pdfaid:conformance>B</pdfaid:conformance>`)
+	}
+	if doc.Tagged {
+		b.WriteString(`<pdfuaid:part>1</pdfuaid:part>`)
+	}
+	b.WriteString(`<pdf:Producer>` + producer + `</pdf:Producer>`)
 	if keywords != "" {
 		b.WriteString(`<pdf:Keywords>` + keywords + `</pdf:Keywords>`)
 	}
@@ -68,32 +83,31 @@ func buildXMPPacket(doc Document, now time.Time) string {
 		b.WriteString(subject)
 		b.WriteString(`</rdf:li></rdf:Alt></dc:description>`)
 	}
-	b.WriteString(`</rdf:Description></rdf:RDF></x:xmpmeta>`)
+	b.WriteString(`</rdf:Description>`)
+	if doc.PDFA && doc.Tagged {
+		b.WriteString(pdfuaSchema)
+	}
+	b.WriteString(`</rdf:RDF></x:xmpmeta>`)
 	b.WriteString(`<?xpacket end="w"?>`)
 	return b.String()
 }
 
-// emitOutputIntent writes the ICC-profile stream and the
-// /OutputIntents catalog dict that strict PDF/A-2b requires. Returns
-// the indirect-object ID of the OutputIntents array. Zero means no
-// OutputIntent was written (no ICC profile supplied).
-//
-// The ICC profile bytes come from the public Document.ICCProfile.
-// Strict validators (veraPDF) require the profile match the
-// declared color space; the writer trusts the caller-supplied
-// profile and writes /N matching ICCProfileN (3 = RGB, 4 = CMYK).
+// emitOutputIntent writes the ICC profile and the /OutputIntents array
+// PDF/A requires, and returns the array's object ID. Without a profile
+// from the caller it uses the built-in sRGB one, which matches the RGB
+// colors the writer emits.
 func emitOutputIntent(ow *objectWriter, doc Document) int {
-	if len(doc.ICCProfile) == 0 {
-		return 0
+	profile, n := doc.ICCProfile, doc.ICCProfileN
+	if len(profile) == 0 {
+		profile, n = srgbProfile(), 3
 	}
-	n := doc.ICCProfileN
 	if n == 0 {
-		n = 3 // sRGB default
+		n = 3
 	}
 	// 1. ICC stream object
 	iccID := ow.allocID()
-	iccDict := fmt.Sprintf("/N %d /Length %d", n, len(doc.ICCProfile))
-	ow.writeStreamObject(iccID, iccDict, doc.ICCProfile)
+	iccDict := fmt.Sprintf("/N %d /Length %d", n, len(profile))
+	ow.writeStreamObject(iccID, iccDict, profile)
 
 	// 2. OutputIntent dict referencing the ICC stream
 	intentID := ow.allocID()

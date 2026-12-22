@@ -84,7 +84,7 @@ func emitInlineTokensWithLink(cur *pageCursor, tokens []token, startX, baselineY
 			x += t.width
 			continue
 		}
-		cur.items = append(cur.items, PlacedItem{
+		cur.add(PlacedItem{
 			X:     kardec.Pt(x),
 			Y:     kardec.Pt(baselineY),
 			Text:  t.text,
@@ -153,7 +153,7 @@ func emitDotLeader(cur *pageCursor, x, y, width float64, style blockStyle) {
 	dotSpacing := style.sizePt * 0.5
 	cursor := x
 	for cursor < x+width {
-		cur.items = append(cur.items, PlacedItem{
+		cur.add(PlacedItem{
 			X: kardec.Pt(cursor),
 			Y: kardec.Pt(y - style.sizePt*0.25),
 			Rect: &PlacedRect{

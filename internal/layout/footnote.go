@@ -65,9 +65,14 @@ func (f *footnotes) separatorHeight() float64 { return f.style.sizePt }
 // emit draws the separator and the notes referenced from the active
 // column, in reference order, flush with the bottom margin.
 func (f *footnotes) emit(cur *pageCursor) {
+	// The notes interrupt whatever block is being placed.
+	role, alt, block := cur.curRole, cur.curAlt, cur.blockID
+	cur.curRole, cur.curAlt = BlockRoleP, ""
+	defer func() { cur.curRole, cur.curAlt, cur.blockID = role, alt, block }()
+
 	left := cur.x0 - cur.indent
 	y := cur.y1 - cur.noteHeight
-	cur.items = append(cur.items, PlacedItem{
+	cur.add(PlacedItem{
 		X: kardec.Pt(left),
 		Y: kardec.Pt(y + f.separatorHeight()/2),
 		Rect: &PlacedRect{
@@ -78,12 +83,13 @@ func (f *footnotes) emit(cur *pageCursor) {
 	})
 	y += f.separatorHeight()
 	for _, n := range cur.columnRefs {
+		cur.blockID = -n // cannot clash with a body block
 		for _, ln := range f.broken(n, cur.columnWidth) {
 			height, baseline := lineBox(ln, f.style)
 			x := left
 			for _, t := range ln.tokens {
 				if !t.isSpace {
-					cur.items = append(cur.items, PlacedItem{
+					cur.add(PlacedItem{
 						X:     kardec.Pt(x),
 						Y:     kardec.Pt(y + baseline),
 						Text:  t.text,

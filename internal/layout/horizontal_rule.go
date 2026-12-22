@@ -34,7 +34,7 @@ func (e Engine) placeHorizontalRule(cur *pageCursor, flush func(), r kardec.Hori
 	}
 
 	cur.cursorY += padding
-	cur.items = append(cur.items, PlacedItem{
+	cur.add(PlacedItem{
 		X: kardec.Pt(cur.x0),
 		Y: kardec.Pt(cur.cursorY),
 		Rect: &PlacedRect{

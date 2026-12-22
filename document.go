@@ -150,19 +150,9 @@ type labelInfo struct {
 	number int
 }
 
-// PDFA opts the document into PDF/A-2b conformance markers (XMP
-// metadata + /ID + /Metadata catalog entry). Default off; calling
-// with no arguments turns it on for fluent chaining.
-//
-// "Lite" caveat: without an OutputIntent referencing an embedded
-// sRGB ICC profile (a v0.6 feature) the document is not strictly
-// PDF/A-2b — the markers are present but veraPDF flags the
-// missing OutputIntent. Most consumer readers (Acrobat, Foxit,
-// Chrome) honor the marker regardless.
-// EnablePDFA opts the document into PDF/A-2b conformance markers.
-// Replaces the variadic-bool PDFA(on ...bool) form for an idiomatic
-// Go API. Pair with DisablePDFA when conditional code paths need to
-// turn the flag back off.
+// EnablePDFA makes the output conform to PDF/A-2b, the archival profile:
+// fonts and color profile embedded, XMP metadata, nothing external. It
+// cannot be combined with SetEncryption, which PDF/A forbids.
 func (d *Document) EnablePDFA() *Document {
 	if d.err != nil {
 		return d

@@ -21,9 +21,7 @@ type Document struct {
 	// ICCProfile is the embedded sRGB ICC profile bytes used as the
 	// destination color space for the OutputIntent. When non-nil and
 	// PDFA is true, the writer emits a /GTS_PDFA1 OutputIntent
-	// referencing this profile — the missing piece between PDF/A
-	// "lite" and strict veraPDF-passing PDF/A-2b. nil leaves the
-	// writer in lite mode (markers without OutputIntent).
+	// referencing this profile. nil selects the built-in sRGB profile.
 	ICCProfile []byte
 	// ICCProfileN is the number of color components in ICCProfile
 	// (3 for sRGB, 4 for CMYK). Must match the profile bytes;
@@ -145,6 +143,9 @@ type Page struct {
 	Rects         []RectDraw
 	Links         []LinkAnnot
 
+	// Background is painted before everything else.
+	Background *ImageDraw
+
 	// StructBlocks groups adjacent text/image draws into PDF/UA
 	// structure blocks. Empty list means "untagged or single-P
 	// page" — the writer falls back to wrapping the whole content
@@ -170,6 +171,10 @@ type StructBlock struct {
 	ImageStart int
 	ImageEnd   int
 	Children   []StructBlock
+
+	Alt     string // text alternative for figures and formulas
+	ColSpan int    // columns a TD / TH covers; 0 and 1 mean one
+	Link    int    // for Link leaves, 1-based index into Page.Links
 }
 
 // IsLeaf reports whether the block owns its own MCID range
@@ -189,6 +194,7 @@ type LinkAnnot struct {
 	W, H     float64 // width and height in points
 	URI      string  // external URL; mutually exclusive with DestName
 	DestName string  // named destination key; resolves through /Dests
+	Text     string  // visible text, the annotation's description
 }
 
 // ImageDraw positions one previously-embedded image on a page. X and Y are
