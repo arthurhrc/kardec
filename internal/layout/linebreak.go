@@ -3,6 +3,7 @@ package layout
 import (
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/arthurhrc/kardec"
 	mathast "github.com/arthurhrc/kardec/internal/math"
@@ -223,44 +224,24 @@ func splitKeepingSpaces(s string) []string {
 
 func isSpaceByte(b byte) bool { return b == ' ' || b == '\t' || b == '\n' }
 
-// splitOversized cuts words wider than a whole line into pieces that
-// fit, so a long URL or code wraps instead of running off the page.
-// Ordinary words are left for the breaker, which hyphenates them.
-func splitOversized(tokens []token, available float64, lang string) []token {
-	var out []token
-	for i, t := range tokens {
-		if t.isSpace || t.mathBox != nil || t.width <= available || available <= 0 || len(hyphenBreakPoints(t.text, lang)) > 0 {
-			if out != nil {
-				out = append(out, t)
-			}
-			continue
+// cutToken splits t after as many characters as fit in available, and at
+// least one. It is the last resort for words with no hyphenation point,
+// such as a long URL, which would otherwise run off the page.
+func cutToken(t token, available float64) (head, tail token) {
+	head, tail = t, t
+	end, width := 0, 0.0
+	for pos, r := range t.text {
+		w, _, _ := t.font.Measure(string(r), t.sizePt)
+		if end > 0 && width+w > available {
+			head.text, head.width = t.text[:end], width
+			tail.text, tail.width = t.text[end:], t.width-width
+			return head, tail
 		}
-		if out == nil {
-			out = append(make([]token, 0, len(tokens)+1), tokens[:i]...)
-		}
-		for t.text != "" {
-			end, width := 0, 0.0
-			for pos, r := range t.text {
-				w, _, _ := t.font.Measure(string(r), t.sizePt)
-				if end > 0 && width+w > available {
-					break
-				}
-				width += w
-				end = pos + len(string(r))
-			}
-			if end > len(t.text) { // invalid UTF-8 re-encodes longer
-				end = len(t.text)
-			}
-			piece := t
-			piece.text, piece.width = t.text[:end], width
-			out = append(out, piece)
-			t.text = t.text[end:]
-		}
+		width += w
+		end = pos + utf8.RuneLen(r)
 	}
-	if out == nil {
-		return tokens
-	}
-	return out
+	tail.text, tail.width = "", 0
+	return head, tail
 }
 
 // tryHyphenate looks for a word break that lets a prefix of t.text
@@ -381,24 +362,14 @@ func breakLines(tokens []token, available float64, lang string) []line {
 			// Skip leading whitespace on a fresh line.
 			continue
 		}
-		if !t.isSpace && cur.width+t.width > available {
-			// Try hyphenation before forcing the whole word onto a
-			// new line. If a prefix + soft hyphen fits in the
-			// remaining width — including when the line is empty
-			// and the word would otherwise overflow on its own —
-			// emit it, flush, and continue with the suffix. When
-			// the line already carries tokens, fall back to flush
-			// even if hyphenation declines, preserving the greedy
-			// "fit at least one token per line" invariant.
-			remaining := available - cur.width
-			if remaining <= 0 {
-				remaining = available
-			}
-			if head, tail, ok := tryHyphenate(t, remaining, lang); ok {
+		for !t.isSpace && cur.width+t.width > available {
+			if head, tail, ok := tryHyphenate(t, available-cur.width, lang); ok {
 				pushToken(head)
 				flush()
 				t = tail
-			} else if len(cur.tokens) > 0 {
+				continue
+			}
+			if len(cur.tokens) > 0 {
 				carry := unfinishedWord(cur.tokens, available-t.width)
 				if len(carry) > 0 {
 					cur.tokens = cur.tokens[:len(cur.tokens)-len(carry)]
@@ -408,7 +379,19 @@ func breakLines(tokens []token, available float64, lang string) []line {
 				for _, c := range carry {
 					pushToken(c)
 				}
+				continue
 			}
+			// Alone on the line and still too wide.
+			if t.mathBox != nil || t.font == nil || available <= 0 {
+				break
+			}
+			head, tail := cutToken(t, available)
+			if tail.text == "" {
+				break
+			}
+			pushToken(head)
+			flush()
+			t = tail
 		}
 		pushToken(t)
 	}

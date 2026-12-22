@@ -77,7 +77,7 @@ func (e Engine) breakLines(tokens []token, available float64) []line {
 		if i < len(tokens) && !tokens[i].hardBreak {
 			continue
 		}
-		lines := algorithm(splitOversized(tokens[start:i], available, e.Language), available, e.Language)
+		lines := algorithm(tokens[start:i], available, e.Language)
 		if i < len(tokens) {
 			if len(lines) == 0 {
 				lines = []line{{}} // blank line

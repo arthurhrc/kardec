@@ -436,3 +436,24 @@ func TestHyphenationFollowsTheLanguage(t *testing.T) {
 		}
 	}
 }
+
+// No line may be wider than its column, whatever the text and the width.
+func TestLinesNeverExceedTheColumn(t *testing.T) {
+	runs := []kardec.Run{
+		kardec.Text("calls, so only the decorative band from SetBackgroundImage shows, "),
+		kardec.Bold("internationalisation"), kardec.Text(". See https://example.com/a/very/long/path?x=1 "),
+		kardec.Text("Constituição  中文中文中文中文"),
+	}
+	for _, alg := range []LineBreakAlgorithm{LineBreakFirstFit, LineBreakOptimal} {
+		e := Engine{Algorithm: alg, Language: "en"}
+		// The widest character of the test font takes 15pt.
+		for width := 15.5; width < 500; width += 1.7 {
+			tokens := shapeRuns(runs, uniformFontProvider{}, blockStyle{}, kardec.Pt(10), kardec.ColorBlack, nil)
+			for _, ln := range e.breakLines(tokens, width) {
+				if ln.width > width+0.01 || math.Abs(ln.width-tokensWidth(ln.tokens)) > 0.01 {
+					t.Fatalf("algorithm %d, width %.1f: line is %.1f wide, its tokens %.1f", alg, width, ln.width, tokensWidth(ln.tokens))
+				}
+			}
+		}
+	}
+}
