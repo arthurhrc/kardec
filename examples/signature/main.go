@@ -1,6 +1,6 @@
 // Signature demonstrates the kardec/sign subpackage: render a
 // PDF, then apply a PKCS#7 detached signature so Acrobat
-// (and ICP-Brasil-aware viewers) report it as "Signed by X".
+// and other readers report it as "Signed by X".
 //
 //	go run ./examples/signature
 //
