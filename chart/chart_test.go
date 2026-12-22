@@ -2,6 +2,9 @@ package chart
 
 import (
 	"bytes"
+	"math"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -88,5 +91,25 @@ func TestPieZeroTotalProducesValidSVG(t *testing.T) {
 	out := Pie(PieChart{Slices: []PieSlice{{Label: "x", Value: 0}}}).Render(200, 100)
 	if !strings.HasPrefix(string(out), "<svg") || !bytes.HasSuffix(out, []byte("</svg>")) {
 		t.Errorf("zero-total pie should still produce a wrapping SVG")
+	}
+}
+
+// The axis labels ran from 0 while the points were placed from the
+// smallest value, so every reading of the chart was wrong.
+func TestLineChartAxisMatchesThePoints(t *testing.T) {
+	line := Line(LineChart{Series: []LineSeries{{Label: "s", Points: []Point{{X: 0, Y: 100}, {X: 1, Y: 200}}}}})
+	svg := string(line.Render(400, 300))
+	y := func(re string) float64 {
+		m := regexp.MustCompile(re).FindStringSubmatch(svg)
+		if m == nil {
+			t.Fatalf("%s not found", re)
+		}
+		v, _ := strconv.ParseFloat(m[1], 64)
+		return v
+	}
+	label := y(`y="([\d.]+)"[^>]*text-anchor="end">200<`) - 3 // text sits 3 below its tick
+	point := y(`<circle cx="388\.00" cy="([\d.]+)" r="2\.5"`)
+	if math.Abs(label-point) > 0.02 {
+		t.Errorf("the point for 200 is at y=%v, its label at %v", point, label)
 	}
 }

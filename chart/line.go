@@ -122,7 +122,12 @@ func (l *LineChart) Render(width, height float64) []byte {
 	if xMax == xMin {
 		xMax = xMin + 1
 	}
-	yMax = niceMax(yMax)
+	// The axis starts at zero unless there are negative values.
+	yMin = min(yMin, 0)
+	if yMin < 0 {
+		yMin = -niceMax(-yMin)
+	}
+	yMax = niceMax(max(yMax, 0))
 	if yMax == yMin {
 		yMax = yMin + 1
 	}
@@ -130,7 +135,7 @@ func (l *LineChart) Render(width, height float64) []byte {
 	// Y grid + tick labels.
 	const ticks = 5
 	for i := 0; i <= ticks; i++ {
-		v := yMax * float64(i) / float64(ticks)
+		v := yMin + (yMax-yMin)*float64(i)/float64(ticks)
 		y := plotY + plotH - plotH*float64(i)/float64(ticks)
 		fmt.Fprintf(&buf,
 			`<line x1="%.2f" y1="%.2f" x2="%.2f" y2="%.2f" stroke="#eeeeee" stroke-width="0.5"/>`,

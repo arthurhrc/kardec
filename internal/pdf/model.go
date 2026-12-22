@@ -294,4 +294,6 @@ type EmbeddedImage struct {
 	// triples (ImageRawRGB). The writer applies the appropriate
 	// /Filter when emitting the XObject.
 	Data []byte
+	// Gray marks a single-channel JPEG.
+	Gray bool
 }

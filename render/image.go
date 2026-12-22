@@ -4,7 +4,8 @@ import (
 	"bytes"
 	"fmt"
 	"image"
-	_ "image/jpeg" // image.Decode dispatch
+	"image/color"
+	"image/jpeg"
 	"image/png"
 
 	"github.com/arthurhrc/kardec"
@@ -106,15 +107,26 @@ func detectFormatFor(data []byte) (kardec.ImageFormat, error) {
 func encodeImage(img *layout.PlacedImage) (pdf.EmbeddedImage, error) {
 	switch img.Format {
 	case kardec.ImageFormatJPEG:
-		w, h, err := decodeNaturalSize(img.Data)
+		cfg, err := jpeg.DecodeConfig(bytes.NewReader(img.Data))
 		if err != nil {
 			return pdf.EmbeddedImage{}, fmt.Errorf("render: decode jpeg: %w", err)
 		}
+		if cfg.ColorModel == color.CMYKModel {
+			// CMYK files disagree on whether values are inverted and
+			// have no place next to an RGB output intent: convert.
+			decoded, err := jpeg.Decode(bytes.NewReader(img.Data))
+			if err != nil {
+				return pdf.EmbeddedImage{}, fmt.Errorf("render: decode jpeg: %w", err)
+			}
+			rgb, w, h := flattenRGB(decoded)
+			return pdf.EmbeddedImage{WidthPx: w, HeightPx: h, Encoding: pdf.ImageRawRGB, Data: rgb}, nil
+		}
 		return pdf.EmbeddedImage{
-			WidthPx:  w,
-			HeightPx: h,
+			WidthPx:  cfg.Width,
+			HeightPx: cfg.Height,
 			Encoding: pdf.ImageJPEG,
 			Data:     img.Data,
+			Gray:     cfg.ColorModel == color.GrayModel,
 		}, nil
 	case kardec.ImageFormatPNG:
 		decoded, err := png.Decode(bytes.NewReader(img.Data))
@@ -150,16 +162,6 @@ func encodeImage(img *layout.PlacedImage) (pdf.EmbeddedImage, error) {
 	default:
 		return pdf.EmbeddedImage{}, fmt.Errorf("render: unsupported image format %s", img.Format)
 	}
-}
-
-// decodeNaturalSize reads only the header of an image to recover pixel
-// dimensions, avoiding a full decode for JPEGs that pass through.
-func decodeNaturalSize(data []byte) (int, int, error) {
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return 0, 0, err
-	}
-	return cfg.Width, cfg.Height, nil
 }
 
 // flattenRGB walks the decoded image, composes any alpha against an

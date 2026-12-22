@@ -4,6 +4,8 @@ import (
 	"embed"
 	"fmt"
 	"sync"
+
+	"github.com/arthurhrc/kardec/internal/sfnt"
 )
 
 // FontsFS exposes the bundled TTF files as an embed.FS so callers and tests
@@ -87,6 +89,21 @@ func LoadBuiltinFonts(reg *Registry) error {
 	}
 	for _, f := range faces {
 		reg.add(f.Family, f.Weight, f.Italic, f.Bytes, f.Font)
+	}
+	return nil
+}
+
+// BuiltinFont returns a bundled face for code that needs its outlines, or
+// nil when the family is not bundled.
+func BuiltinFont(family string, bold, italic bool) *sfnt.Font {
+	faces, err := parsedBuiltins()
+	if err != nil {
+		return nil
+	}
+	for _, f := range faces {
+		if f.Family == family && (f.Weight == Bold) == bold && f.Italic == italic {
+			return f.Font.(*face).f
+		}
 	}
 	return nil
 }

@@ -16,6 +16,7 @@ type paintState struct {
 	fillOpacity   float64
 	strokeOpacity float64
 	opacity       float64
+	text          textStyle
 }
 
 // color carries an RGB triple plus two flags. set distinguishes
@@ -53,11 +54,12 @@ func (p paintState) merge(child paintState) paintState {
 	if child.opacity > 0 {
 		out.opacity = child.opacity
 	}
+	out.text = out.text.merge(child.text)
 	return out
 }
 
 func parseStyle(attrs map[string]string) paintState {
-	s := paintState{}
+	s := paintState{text: parseTextStyle(attrs)}
 	if v, ok := attrs["fill"]; ok {
 		s.fill = parseColor(v)
 		s.fill.changed = true
@@ -112,6 +114,12 @@ func parseColor(s string) color {
 			g := hexNib(hex[2])*16 + hexNib(hex[3])
 			b := hexNib(hex[4])*16 + hexNib(hex[5])
 			return color{r: r, g: g, b: b, set: true}
+		}
+	}
+	if args, ok := strings.CutPrefix(s, "rgb("); ok {
+		if v := splitNums(strings.TrimSuffix(args, ")")); len(v) == 3 {
+			channel := func(f float64) uint8 { return uint8(max(0, min(255, f))) }
+			return color{r: channel(v[0]), g: channel(v[1]), b: channel(v[2]), set: true}
 		}
 	}
 	if c, ok := namedColors[s]; ok {
