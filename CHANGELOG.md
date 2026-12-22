@@ -8,8 +8,9 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [1.1.0] — 2026-12-22
 
-> **Signatures made with 1.0.0 are invalid.** No reader accepts them, and the
-> signed file may not even open. Sign those documents again with 1.1.0.
+> **Signatures made with 1.0.0 are invalid.** They fail verification, and
+> some readers cannot open the signed file. Sign those documents again with
+> 1.1.0.
 >
 > **Page content moves down by about one line.** Check documents with a fixed
 > layout before upgrading; see "Changed output" below.
