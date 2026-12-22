@@ -44,7 +44,8 @@ Same code, different PDF. Review documents with a fixed layout:
   pages.
 - **layout**: `Style.KeepWithNext`, `KeepTogether` and `PageBreakBefore` take
   effect.
-- **layout**: long URLs wrap, and are not hyphenated.
+- **layout**: no line runs past the margin, with either line breaker. Long
+  URLs wrap, and are not hyphenated.
 - **layout**: page numbers in the table of contents are aligned, and
   `{{totalPages}}` leaves no gap.
 - **layout**: headers and footers keep color, links and decorations.
