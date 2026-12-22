@@ -48,14 +48,18 @@ func TestBreakLinesNoHyphenWhenWordIsShort(t *testing.T) {
 	tokens := []token{
 		{text: "the", width: 18, font: hyphenFont{}, sizePt: 12, ascentPt: 8, descentPt: 2},
 	}
-	lines := breakLines(tokens, 10, "en") // forced overflow
-	// No hyphenation possible: the breaker still emits one line
-	// carrying the word — the "must fit at least one token per
-	// line" invariant of the greedy breaker.
-	if len(lines) != 1 {
-		t.Fatalf("short word should produce 1 line, got %d", len(lines))
+	// Too wide for the column and too short to hyphenate: it is cut,
+	// and no hyphen is invented.
+	got := ""
+	for _, ln := range breakLines(tokens, 10, "en") {
+		if ln.width > 10 {
+			t.Errorf("line %q is %.0fpt wide in a 10pt column", ln.tokens[0].text, ln.width)
+		}
+		for _, tok := range ln.tokens {
+			got += tok.text
+		}
 	}
-	if lines[0].tokens[0].text != "the" {
-		t.Errorf("short word should travel verbatim, got %q", lines[0].tokens[0].text)
+	if got != "the" {
+		t.Errorf("text came out as %q", got)
 	}
 }
