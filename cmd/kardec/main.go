@@ -15,6 +15,8 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime/debug"
+	"strings"
 
 	"github.com/arthurhrc/kardec"
 	_ "github.com/arthurhrc/kardec/render"
@@ -34,6 +36,21 @@ Flags:
 Run "kardec render -h" for full flag reference.
 `
 
+// version is set by the release build through -ldflags.
+var version string
+
+// versionString falls back to the module version, which is what a binary
+// built with "go install ...@v1.2.3" carries.
+func versionString() string {
+	if version != "" {
+		return version
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return strings.TrimPrefix(info.Main.Version, "v")
+	}
+	return "dev"
+}
+
 func main() {
 	if len(os.Args) < 2 {
 		fmt.Fprint(os.Stderr, usageText)
@@ -48,7 +65,7 @@ func main() {
 	case "-h", "--help", "help":
 		fmt.Print(usageText)
 	case "version", "-v", "--version":
-		fmt.Println("kardec dev")
+		fmt.Println("kardec", versionString())
 	default:
 		fmt.Fprintf(os.Stderr, "kardec: unknown subcommand %q\n\n%s", os.Args[1], usageText)
 		os.Exit(2)

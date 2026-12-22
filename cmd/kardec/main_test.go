@@ -83,3 +83,14 @@ func TestRunRender_RejectsMissingInput(t *testing.T) {
 		t.Errorf("expected an error when no input is provided")
 	}
 }
+
+func TestVersionString(t *testing.T) {
+	if got := versionString(); got == "" {
+		t.Error("a build without version information should still say something")
+	}
+	version = "1.2.3"
+	defer func() { version = "" }()
+	if got := versionString(); got != "1.2.3" {
+		t.Errorf("versionString() = %q, want the value set by the release build", got)
+	}
+}

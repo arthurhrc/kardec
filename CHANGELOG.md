@@ -6,6 +6,10 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **cli**: `kardec version` prints the version instead of `dev`.
+
 ## [1.1.0] — 2026-12-22
 
 > **Signatures made with 1.0.0 are invalid.** They fail verification, and
