@@ -18,13 +18,13 @@ func FuzzParse(f *testing.F) {
 		`\int_0^\infty e^{-x^2} dx`,
 		`\alpha + \beta`,
 		"",
-		`\`,             // lone backslash
-		`\unknown`,      // unrecognised command
-		`{{{`,           // unbalanced braces
-		`a^^^^^^2`,      // chained ^
-		`\frac{1}`,      // missing denominator
-		`\sqrt`,         // missing body
-		`x_1^2_2`,       // ambiguous sub/sup
+		`\`,        // lone backslash
+		`\unknown`, // unrecognised command
+		`{{{`,      // unbalanced braces
+		`a^^^^^^2`, // chained ^
+		`\frac{1}`, // missing denominator
+		`\sqrt`,    // missing body
+		`x_1^2_2`,  // ambiguous sub/sup
 		`\alpha\beta\gamma\delta`,
 	} {
 		f.Add(seed)

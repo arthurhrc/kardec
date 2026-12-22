@@ -113,10 +113,10 @@ func snippet(s string, maxLen int) string {
 // Td position, Tf size, and Tf font name — the minimum needed to
 // reason about word placement and font identity.
 type textShow struct {
-	X, Y     float64
-	SizePt   float64
-	Font     string // resource name from Tf (e.g. "F0", "F2")
-	Operand  string // raw inside the parens or angle brackets
+	X, Y    float64
+	SizePt  float64
+	Font    string // resource name from Tf (e.g. "F0", "F2")
+	Operand string // raw inside the parens or angle brackets
 }
 
 // parseTextShows pulls every (Tf, Td, Tj) triple out of a content

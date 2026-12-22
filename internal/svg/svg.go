@@ -73,12 +73,12 @@ func Convert(src []byte) (bbWidth, bbHeight float64, contentStream []byte, err e
 	fmt.Fprintf(&b, "%.6f 0 0 %.6f %.6f %.6f cm\n", scaleX, -scaleY, tx, ty)
 
 	state := paintState{
-		fill:         color{r: 0, g: 0, b: 0, set: true},
-		stroke:       color{set: false},
-		strokeWidth:  1,
-		fillOpacity:  1,
+		fill:          color{r: 0, g: 0, b: 0, set: true},
+		stroke:        color{set: false},
+		strokeWidth:   1,
+		fillOpacity:   1,
 		strokeOpacity: 1,
-		opacity:      1,
+		opacity:       1,
 	}
 	if err := emitChildren(&b, root.children, state); err != nil {
 		return 0, 0, nil, err

@@ -24,9 +24,9 @@ func TestWatermarkEmitsTextAndRotation(t *testing.T) {
 	// markers that distinguish a watermark page from an unmarked
 	// one: rotation cm + ExtGState alpha entry + ca opacity value.
 	for _, want := range []string{
-		" cm\n",        // CTM operator (rotation matrix)
-		"/ExtGState",   // page resources include the alpha entry
-		"/ca 0.3000",   // configured 30 % opacity (rendered with %.4f)
+		" cm\n",      // CTM operator (rotation matrix)
+		"/ExtGState", // page resources include the alpha entry
+		"/ca 0.3000", // configured 30 % opacity (rendered with %.4f)
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("watermark marker %q missing", want)

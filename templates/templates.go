@@ -81,7 +81,7 @@ func Invoice(data InvoiceData) *kardec.Document {
 	if data.VendorName != "" {
 		doc.Paragraph(kardec.Bold("From: "), kardec.Text(data.VendorName))
 		if data.VendorTaxID != "" {
-			doc.Paragraph(kardec.Text("Tax ID: "+data.VendorTaxID))
+			doc.Paragraph(kardec.Text("Tax ID: " + data.VendorTaxID))
 		}
 	}
 	if data.CustomerName != "" {

@@ -1,10 +1,6 @@
 package typography
 
-import (
-	"fmt"
-
-	"github.com/tdewolff/canvas"
-)
+import "fmt"
 
 // Registry stores the set of Font instances available to a Document. It is
 // keyed by (family, weight, italic). Lookups fall back to the closest
@@ -53,7 +49,7 @@ func NewRegistry() *Registry {
 // Register parses ttfBytes and stores it under the given (family, weight,
 // italic) tuple. The first font registered becomes the registry's default
 // unless a later call to SetDefault overrides it. An error is returned if
-// the byte slice is empty or canvas fails to parse it.
+// the byte slice is empty or it is not a TrueType / OpenType font.
 func (r *Registry) Register(family string, weight Weight, italic bool, ttfBytes []byte) error {
 	if family == "" {
 		return fmt.Errorf("typography: empty family name")
@@ -61,12 +57,18 @@ func (r *Registry) Register(family string, weight Weight, italic bool, ttfBytes 
 	if len(ttfBytes) == 0 {
 		return fmt.Errorf("typography: empty font bytes for %q", family)
 	}
-	style := canvasStyle(weight, italic)
-	f, err := newCanvasFont(ttfBytes, style)
+	f, err := newFace(ttfBytes)
 	if err != nil {
 		return fmt.Errorf("typography: load %q %s italic=%t: %w", family, weight, italic, err)
 	}
+	r.add(family, weight, italic, ttfBytes, f)
+	return nil
+}
+
+// add stores an already parsed face.
+func (r *Registry) add(family string, weight Weight, italic bool, ttfBytes []byte, f Font) {
 	k := faceKey{family: family, weight: weight, italic: italic}
+	_, replacing := r.fonts[k]
 	r.fonts[k] = f
 	// Retain the TTF payload so the PDF renderer can embed it later.
 	// The slice is shared with the caller; documented as read-only.
@@ -75,11 +77,12 @@ func (r *Registry) Register(family string, weight Weight, italic bool, ttfBytes 
 		r.familySeen[family] = true
 		r.familyOrder = append(r.familyOrder, family)
 	}
-	r.familyFaces[family] = append(r.familyFaces[family], k)
+	if !replacing {
+		r.familyFaces[family] = append(r.familyFaces[family], k)
+	}
 	if r.defaultFont == nil {
 		r.defaultFont = f
 	}
-	return nil
 }
 
 // Faces returns a snapshot of every registered face in insertion order
@@ -167,28 +170,6 @@ func (r *Registry) Families() []string {
 	out := make([]string, len(r.familyOrder))
 	copy(out, r.familyOrder)
 	return out
-}
-
-// canvasStyle maps a (weight, italic) pair to the canvas package's
-// FontStyle bitfield used by canvas.LoadFont.
-func canvasStyle(w Weight, italic bool) canvas.FontStyle {
-	var s canvas.FontStyle
-	switch w {
-	case Medium:
-		s = canvas.FontMedium
-	case SemiBold:
-		s = canvas.FontSemiBold
-	case Bold:
-		s = canvas.FontBold
-	case Black:
-		s = canvas.FontBlack
-	default:
-		s = canvas.FontRegular
-	}
-	if italic {
-		s |= canvas.FontItalic
-	}
-	return s
 }
 
 func abs(x int) int {

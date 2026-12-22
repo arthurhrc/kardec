@@ -22,7 +22,7 @@ func FuzzAppendMarkdown(f *testing.F) {
 		"| col1 | col2 |\n|------|------|\n| a    | b    |\n",
 		"**bold *italic***",
 		"`inline`",
-		strings.Repeat("# ", 1000),     // deep heading
+		strings.Repeat("# ", 1000),      // deep heading
 		strings.Repeat(">", 100) + " a", // deep blockquote
 	} {
 		f.Add(seed)

@@ -24,7 +24,7 @@ type Document struct {
 
 	// mathFont memoises the lazily loaded Latin Modern Math face served
 	// by Document.MathFont, so each AST atom resolved by the layout
-	// engine reuses a single parsed *canvas.Font.
+	// engine reuses a single parsed font.
 	mathFont typography.MathFont
 
 	// creationDate fixes the timestamp written to the rendered PDF's
@@ -484,7 +484,6 @@ func (r *ParagraphRef) Justify() *ParagraphRef { return r.Align(AlignJustify) }
 func (r *ParagraphRef) LineHeight(v float64) *ParagraphRef {
 	return r.patch(func(p *Paragraph) { p.lineHeight = v })
 }
-
 
 // HeadingBuilder is the fluent counterpart for Heading blocks.
 type HeadingBuilder struct {

@@ -61,4 +61,3 @@ func TestParagraphRefAlignAndLineHeightAndJustify(t *testing.T) {
 		t.Errorf("LineHeight = %v, want 1.6", second.LineHeight())
 	}
 }
-

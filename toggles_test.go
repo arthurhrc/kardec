@@ -37,4 +37,3 @@ func TestDisableFontSubsettingClearsFlag(t *testing.T) {
 		t.Errorf("DisableFontSubsetting should clear the flag")
 	}
 }
-

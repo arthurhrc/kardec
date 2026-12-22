@@ -42,4 +42,3 @@ func styleFromKardec(s kardec.Style) blockStyle {
 		alignment:     s.Alignment,
 	}
 }
-

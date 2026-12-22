@@ -29,6 +29,5 @@ license; full text is bundled with the upstream module.
 
 See `go.mod` for the full graph. Notable runtime dependencies:
 
-- `github.com/tdewolff/canvas` — MIT
 - `github.com/yuin/goldmark` — MIT
 - `github.com/go-fonts/latin-modern` — GUST Font License

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/arthurhrc/kardec/internal/sfnt"
 )
 
 // fontKind tags the font's outline format. Both kinds emit through a
@@ -30,7 +32,7 @@ const (
 type fontHandle struct {
 	Name    string // resource name used inside content streams ("F0")
 	DictID  int    // indirect ID of the /Font dictionary
-	Metrics *ttfMetrics
+	Metrics *sfnt.Font
 	Kind    fontKind
 }
 
@@ -47,7 +49,7 @@ type fontHandle struct {
 // stream — a fixed +N per glyph that compresses away under
 // FlateDecode.
 func emitFont(ow *objectWriter, idx int, font EmbeddedFont) (*fontHandle, error) {
-	metrics, err := parseTTF(font.TTFData)
+	metrics, err := sfnt.Parse(font.TTFData)
 	if err != nil {
 		return nil, fmt.Errorf("pdf: font %q: %w", font.Name, err)
 	}
@@ -77,7 +79,7 @@ func emitFont(ow *objectWriter, idx int, font EmbeddedFont) (*fontHandle, error)
 //  4. ToUnicode CMap — maps each glyph back to its Unicode codepoint
 //     so text extraction round-trips faithfully.
 //  5. Type 0 wrapper /Font dict — what the page's Resources reference.
-func emitTrueTypeIdentityH(ow *objectWriter, idx int, font EmbeddedFont, metrics *ttfMetrics, psName string) (*fontHandle, error) {
+func emitTrueTypeIdentityH(ow *objectWriter, idx int, font EmbeddedFont, metrics *sfnt.Font, psName string) (*fontHandle, error) {
 	// 1. FontFile2.
 	ttf := font.TTFData
 	if len(font.KeepGIDs) > 0 {
@@ -159,7 +161,7 @@ func emitTrueTypeIdentityH(ow *objectWriter, idx int, font EmbeddedFont, metrics
 // fallback). For non-empty input we group consecutive glyph indices
 // with the same advance into ranges and emit them as `gid [w]`
 // entries — the most compact form.
-func buildTrueTypeWArray(m *ttfMetrics, scale func(int16) int) string {
+func buildTrueTypeWArray(m *sfnt.Font, scale func(int16) int) string {
 	var b bytes.Buffer
 	b.WriteString("[")
 	if len(m.AdvanceWidth) == 0 {
@@ -181,7 +183,7 @@ func buildTrueTypeWArray(m *ttfMetrics, scale func(int16) int) string {
 // buildIdentityHToUnicodeCMap writes a CMap mapping each glyph
 // index used by m's Cmap back to its source Unicode codepoint, so
 // PDF readers can extract text correctly.
-func buildIdentityHToUnicodeCMap(m *ttfMetrics) []byte {
+func buildIdentityHToUnicodeCMap(m *sfnt.Font) []byte {
 	var b bytes.Buffer
 	b.WriteString("/CIDInit /ProcSet findresource begin\n")
 	b.WriteString("12 dict begin\n")
@@ -220,7 +222,7 @@ func buildIdentityHToUnicodeCMap(m *ttfMetrics) []byte {
 // computeFontFlags fills the /Flags integer of the FontDescriptor per
 // PDF 9.8.2 Table 123. Only the bits the writer can determine cheaply are
 // set; the rest stay zero.
-func computeFontFlags(m *ttfMetrics) int {
+func computeFontFlags(m *sfnt.Font) int {
 	const (
 		fixedPitch  = 1 << 0
 		serif       = 1 << 1

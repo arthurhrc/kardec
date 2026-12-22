@@ -9,7 +9,7 @@ import "github.com/arthurhrc/kardec/internal/typography"
 // AscentDescent for every math atom without reparsing the font.
 //
 // If the load fails (e.g. the upstream module ships an empty byte slice
-// or canvas refuses the OTF), the error is folded into the document's
+// or the OTF does not parse), the error is folded into the document's
 // deferred-error chain — exposed via Err and surfaced by Render — and
 // MathFont returns nil. This mirrors the rest of the builder API where
 // failures accumulate without panicking.

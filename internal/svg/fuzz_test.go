@@ -17,8 +17,8 @@ func FuzzConvert(f *testing.F) {
 		`<svg><g fill="red"><rect width="10" height="10"/></g></svg>`,
 		``,
 		`not xml`,
-		`<svg`,                                // malformed
-		`<svg>` + repeat(`<rect/>`, 200) + `</svg>`, // many shapes
+		`<svg`, // malformed
+		`<svg>` + repeat(`<rect/>`, 200) + `</svg>`,            // many shapes
 		`<svg><path d="M ` + repeat("0 ", 1000) + `Z"/></svg>`, // long path
 	} {
 		f.Add([]byte(seed))

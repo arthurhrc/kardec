@@ -24,8 +24,7 @@ const (
 	Black                  // 900
 )
 
-// CSS returns the CSS / OpenType numeric weight (e.g. 400 for Regular). It
-// matches the convention used by github.com/tdewolff/canvas.FontStyle.CSS.
+// CSS returns the CSS / OpenType numeric weight (e.g. 400 for Regular).
 func (w Weight) CSS() int {
 	switch w {
 	case Medium:
