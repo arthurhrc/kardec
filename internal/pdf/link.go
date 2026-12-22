@@ -3,6 +3,7 @@ package pdf
 import (
 	"bytes"
 	"fmt"
+	"strings"
 )
 
 // emitLinkAnnots writes one annotation object per LinkAnnot on page
@@ -34,7 +35,7 @@ func emitLinkAnnots(ow *objectWriter, p Page) []int {
 		switch {
 		case ln.URI != "":
 			action = fmt.Sprintf("<< /Type /Action /S /URI /URI %s >>",
-				encryptString(ow.fileKey, annotID, ln.URI))
+				encryptString(ow.fileKey, annotID, asciiURI(ln.URI)))
 		case ln.DestName != "":
 			// /GoTo with a Name resolves via the catalog's /Dests
 			// dictionary (PDF 12.3.2.3). The dict uses Name keys —
@@ -58,6 +59,20 @@ func emitLinkAnnots(ow *objectWriter, p Page) []int {
 		ids = append(ids, annotID)
 	}
 	return ids
+}
+
+// asciiURI percent-encodes the non-ASCII bytes of uri; a PDF /URI entry is
+// restricted to 7-bit ASCII (PDF 12.6.4.7).
+func asciiURI(uri string) string {
+	var b strings.Builder
+	for i := 0; i < len(uri); i++ {
+		if c := uri[i]; c < 0x21 || c > 0x7E {
+			fmt.Fprintf(&b, "%%%02X", c)
+		} else {
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
 
 // renderAnnotsArray returns the value of the /Annots entry given the

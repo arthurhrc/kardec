@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode/utf16"
 )
 
 // objectWriter is a write-only PDF body builder. It hands out indirect
@@ -21,8 +22,8 @@ type objectWriter struct {
 	// caller-supplied passwords + permissions + /ID. Non-nil opts
 	// the writer into Standard Security Handler V=4/R=4: every
 	// stream's payload is wrapped in AES-CBC with a per-object key
-	// before being written. Strings stay plaintext (StrF=Identity)
-	// — full string encryption is the v0.16.x follow-up.
+	// before being written. Strings go through
+	// textString / encryptString with the same per-object key.
 	fileKey []byte
 }
 
@@ -108,9 +109,8 @@ func ref(id int) string {
 // escapeLiteralString quotes s for use as a PDF literal string per
 // PDF 7.3.4.2 — wrapping in parentheses and escaping (, ), and \.
 //
-// Non-ASCII bytes are passed through unchanged; under WinAnsiEncoding the
-// font handles the byte->glyph mapping. Callers using Identity-H (CID)
-// fonts must format their text as hex strings instead.
+// Bytes are passed through unchanged. Human-readable text goes through
+// objectWriter.textString, which picks the right encoding.
 func escapeLiteralString(s string) string {
 	var b strings.Builder
 	b.Grow(len(s) + 2)
@@ -137,6 +137,28 @@ func escapeLiteralString(s string) string {
 	}
 	b.WriteByte(')')
 	return b.String()
+}
+
+// textString serializes s as a PDF text string (PDF 7.9.2.2) belonging to
+// object id, encrypting it when the document is encrypted. ASCII stays
+// readable; anything else becomes UTF-16BE with a byte-order mark, because
+// readers interpret other bytes as PDFDocEncoding and not as UTF-8.
+func (w *objectWriter) textString(id int, s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			units := utf16.Encode([]rune(s))
+			b := make([]byte, 2, 2+2*len(units))
+			b[0], b[1] = 0xFE, 0xFF
+			for _, u := range units {
+				b = append(b, byte(u>>8), byte(u))
+			}
+			if w.fileKey == nil {
+				return "<" + hexEncodeBytes(b) + ">"
+			}
+			return encryptString(w.fileKey, id, string(b))
+		}
+	}
+	return encryptString(w.fileKey, id, s)
 }
 
 // writeTo flushes the body to w, returning the total bytes written so the

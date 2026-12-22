@@ -248,14 +248,14 @@ func (wr Writer) Write(w io.Writer, doc Document) error {
 		catalogBody += fmt.Sprintf(" /StructTreeRoot %s /MarkInfo << /Marked true >>", ref(structTreeRootID))
 	}
 	if doc.Lang != "" {
-		catalogBody += fmt.Sprintf(" /Lang %s", escapeLiteralString(doc.Lang))
+		catalogBody += fmt.Sprintf(" /Lang %s", ow.textString(catalogID, doc.Lang))
 	}
 	catalogBody += " >>"
 	ow.writeObject(catalogID, catalogBody)
 
 	// Info dict (optional; /Producer "Kardec" + Title/Author when set).
 	infoID := ow.allocID()
-	infoBody := buildInfoDict(doc, now, infoID, ow.fileKey)
+	infoBody := buildInfoDict(ow, doc, now, infoID)
 	ow.writeObject(infoID, infoBody)
 
 	// Final emission: header, body, xref, trailer, startxref.
@@ -345,37 +345,31 @@ func pageImages(p Page, all []*imageHandle) []*imageHandle {
 }
 
 // buildInfoDict assembles the /Info dictionary body. Title/Author/...
-// are written as PDF literal strings; when fileKey is non-nil they
-// are first encrypted with the indirect object's per-object key
-// (PDF 7.6.3.4 algorithm 1.A) so confidential metadata stays
-// confidential under encryption — the v0.22 fix for the v0.16
-// regression that left /Info plaintext.
-//
-// objNum is the indirect-object ID this dict will live inside;
-// the encryption key is derived from it.
-func buildInfoDict(doc Document, now time.Time, objNum int, fileKey []byte) string {
+// are PDF text strings, encrypted with the key of the object they live in
+// (objNum) when the document is encrypted.
+func buildInfoDict(ow *objectWriter, doc Document, now time.Time, objNum int) string {
 	var buf bytes.Buffer
 	buf.WriteString("<<")
 	if doc.Title != "" {
-		fmt.Fprintf(&buf, " /Title %s", encryptString(fileKey, objNum, doc.Title))
+		fmt.Fprintf(&buf, " /Title %s", ow.textString(objNum, doc.Title))
 	}
 	if doc.Author != "" {
-		fmt.Fprintf(&buf, " /Author %s", encryptString(fileKey, objNum, doc.Author))
+		fmt.Fprintf(&buf, " /Author %s", ow.textString(objNum, doc.Author))
 	}
 	if doc.Subject != "" {
-		fmt.Fprintf(&buf, " /Subject %s", encryptString(fileKey, objNum, doc.Subject))
+		fmt.Fprintf(&buf, " /Subject %s", ow.textString(objNum, doc.Subject))
 	}
 	if doc.Keywords != "" {
-		fmt.Fprintf(&buf, " /Keywords %s", encryptString(fileKey, objNum, doc.Keywords))
+		fmt.Fprintf(&buf, " /Keywords %s", ow.textString(objNum, doc.Keywords))
 	}
-	fmt.Fprintf(&buf, " /Producer %s", encryptString(fileKey, objNum, "Kardec PDF Writer v0.1"))
-	fmt.Fprintf(&buf, " /Creator %s", encryptString(fileKey, objNum, "Kardec"))
+	fmt.Fprintf(&buf, " /Producer %s", ow.textString(objNum, "Kardec PDF Writer v0.1"))
+	fmt.Fprintf(&buf, " /Creator %s", ow.textString(objNum, "Kardec"))
 	// PDF date format: D:YYYYMMDDHHmmSSOHH'mm — see PDF 7.9.4. The 'Z'
 	// timezone form (UTC) keeps the value comparable across machines;
 	// the caller passes the wall-clock or a fixed moment for
 	// reproducible builds.
 	stamp := now.UTC().Format("20060102150405")
-	fmt.Fprintf(&buf, " /CreationDate %s", encryptString(fileKey, objNum, "D:"+stamp+"Z"))
+	fmt.Fprintf(&buf, " /CreationDate %s", ow.textString(objNum, "D:"+stamp+"Z"))
 	buf.WriteString(" >>")
 	return buf.String()
 }
