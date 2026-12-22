@@ -1,4 +1,4 @@
-// Math demonstrates the LaTeX math subset shipping in v0.3. The
+// Math demonstrates the LaTeX math subset. The
 // document mixes display equations (one per Math call) with body text
 // so the integration of the math layout engine is visible end-to-end.
 //
@@ -7,9 +7,7 @@
 //	go run ./examples/math
 //
 // The resulting math.pdf carries five display equations plus
-// surrounding prose. v0.3 emits the math glyphs only; fraction bars
-// and square-root overlines are queued for v0.3.1 once the PDF writer
-// grows a rectangle primitive.
+// surrounding prose.
 package main
 
 import (
@@ -24,7 +22,7 @@ func main() {
 	doc := kardec.New(kardec.PageA4, kardec.MarginsNormal).
 		Heading(1, kardec.Text("Math typesetting in Kardec")).
 		Paragraph(
-			kardec.Text("v0.3 introduces a LaTeX math subset (see RFC-001 §16). "),
+			kardec.Text("Kardec typesets a subset of LaTeX math. "),
 			kardec.Text("Greek letters, fractions, square roots, sub/superscripts and "),
 			kardec.Text("big operators (sum, integral, product) parse and lay out."),
 		).

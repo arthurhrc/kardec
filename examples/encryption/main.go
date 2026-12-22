@@ -1,6 +1,6 @@
 // Encryption demonstrates Kardec's PDF Standard Security Handler
 // integration. SetEncryption opts the document into V=4 / R=4 /
-// AES-128 with strings AND streams encrypted (post-v0.22).
+// AES-128, with both strings and streams encrypted.
 //
 //	go run ./examples/encryption
 //
