@@ -32,26 +32,29 @@
 package sign
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/rsa"
-	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	pkcs7 "github.com/digitorus/pkcs7"
 )
 
-// Options configures the signature operation. PrivateKey +
-// Certificate are required; everything else is optional and shows
+// Options configures the signature operation. Certificate and one of
+// PrivateKey / Signer are required; everything else is optional and shows
 // up in the /Sig dict.
 type Options struct {
-	// PrivateKey signs the document. Today only RSA is supported;
-	// ECDSA / Ed25519 land if real ICP-Brasil HSMs surface them.
+	// PrivateKey signs the document with an in-memory RSA key.
 	PrivateKey *rsa.PrivateKey
+
+	// Signer signs the document without exposing the key, which is
+	// how smart cards, HSMs and cloud KMS clients work. RSA and ECDSA
+	// keys are supported. Takes precedence over PrivateKey.
+	Signer crypto.Signer
 
 	// Certificate is the signer's X.509 cert. Embedded in the
 	// PKCS#7 blob so verifiers can check the chain without
@@ -71,34 +74,38 @@ type Options struct {
 	Location   string
 	SignerName string
 
-	// SigningTime overrides the timestamp baked into the PKCS#7
-	// signedAttrs. Defaults to time.Now when zero — pass a fixed
-	// value when reproducible output is needed (the signature
-	// itself still won't be reproducible because the RSA
-	// signature carries random padding, but the timestamp at
-	// least becomes deterministic).
+	// SigningTime overrides the /M entry of the signature dictionary,
+	// the time most readers display. Defaults to time.Now when zero.
+	// The PKCS#7 signing-time attribute always carries the real clock.
 	SigningTime time.Time
 }
 
 // Apply attaches a PKCS#7 detached signature to pdfBytes and
-// returns the signed PDF. The input must already be a valid
-// kardec-rendered PDF; the output is byte-for-byte identical to
-// the input EXCEPT the appended signature-field objects, AcroForm
-// catalog entry, and updated xref. Acrobat will report the
-// signature as covering "the entire document".
+// returns the signed PDF. The input must be a kardec-rendered PDF
+// (or one already signed by Apply); its bytes are preserved and the
+// signature is appended as an incremental update, so the result covers
+// the entire document and earlier signatures remain valid.
 //
-// Errors come from malformed input, missing PrivateKey /
-// Certificate, or PKCS#7 build failures. None of these can leak
-// the private key bytes — failure modes drop the operation
-// entirely rather than emitting a partial signature.
+// Encrypted input is rejected with ErrEncrypted. Other errors come from
+// malformed input, a missing or mismatched key / certificate, or PKCS#7
+// build failures; no partially signed output is ever returned.
 func Apply(pdfBytes []byte, opts Options) ([]byte, error) {
-	if opts.PrivateKey == nil {
-		return nil, errors.New("sign: PrivateKey is required")
+	var signer crypto.Signer
+	switch {
+	case opts.Signer != nil:
+		signer = opts.Signer
+	case opts.PrivateKey != nil:
+		signer = opts.PrivateKey
+	default:
+		return nil, errors.New("sign: PrivateKey or Signer is required")
 	}
 	if opts.Certificate == nil {
 		return nil, errors.New("sign: Certificate is required")
 	}
-	if !strings.HasPrefix(string(pdfBytes[:8]), "%PDF-") {
+	if pub, ok := signer.Public().(interface{ Equal(crypto.PublicKey) bool }); !ok || !pub.Equal(opts.Certificate.PublicKey) {
+		return nil, errors.New("sign: Certificate does not belong to the signing key")
+	}
+	if !bytes.HasPrefix(pdfBytes, []byte("%PDF-")) {
 		return nil, errors.New("sign: input does not look like a PDF (missing %PDF- header)")
 	}
 
@@ -107,69 +114,44 @@ func Apply(pdfBytes []byte, opts Options) ([]byte, error) {
 		signingTime = time.Now()
 	}
 
-	// Build the signed PDF with a placeholder for /Contents. The
-	// placeholder must be hex-encoded and big enough to hold the
-	// final PKCS#7 blob — 16 KB is plenty for an RSA-2048 cert +
-	// chain + signed attributes.
-	const placeholderSize = 16384
-	placeholderHex := strings.Repeat("0", placeholderSize*2)
-
-	pdfWithPlaceholder, byteRange, err := injectSignaturePlaceholder(
-		pdfBytes, placeholderHex, opts.Reason, opts.Location, opts.SignerName, signingTime,
+	// Reserve room for the PKCS#7 blob: 8 KB for the signature and its
+	// attributes plus the certificates that will be embedded.
+	reserved := 8192 + len(opts.Certificate.Raw)
+	for _, c := range opts.CertChain {
+		reserved += len(c.Raw)
+	}
+	p, err := injectSignaturePlaceholder(
+		pdfBytes, reserved*2, opts.Reason, opts.Location, opts.SignerName, signingTime,
 	)
 	if err != nil {
+		if errors.Is(err, ErrEncrypted) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("sign: inject placeholder: %w", err)
 	}
 
-	// Hash the bytes covered by /ByteRange. Compute over the
-	// concatenation: pdfWithPlaceholder[ByteRange[0]..ByteRange[0]+ByteRange[1]]
-	// + pdfWithPlaceholder[ByteRange[2]..ByteRange[2]+ByteRange[3]].
-	h := sha256.New()
-	h.Write(pdfWithPlaceholder[byteRange[0] : byteRange[0]+byteRange[1]])
-	h.Write(pdfWithPlaceholder[byteRange[2] : byteRange[2]+byteRange[3]])
-	digest := h.Sum(nil)
-
-	// Build PKCS#7 SignedData with the digest as content. detached
-	// = true so the PDF /Contents carries only the wrapper, not
-	// the document bytes again.
-	sd, err := pkcs7.NewSignedData(digest)
+	// NewSignedData hashes its input itself, so it takes the covered
+	// bytes and not a digest of them.
+	sd, err := pkcs7.NewSignedData(p.signedBytes())
 	if err != nil {
 		return nil, fmt.Errorf("sign: PKCS#7 new: %w", err)
 	}
 	sd.SetDigestAlgorithm(pkcs7.OIDDigestAlgorithmSHA256)
-	signerConfig := pkcs7.SignerInfoConfig{}
-	if err := sd.AddSigner(opts.Certificate, opts.PrivateKey, signerConfig); err != nil {
+	if err := sd.AddSigner(opts.Certificate, signer, pkcs7.SignerInfoConfig{}); err != nil {
 		return nil, fmt.Errorf("sign: PKCS#7 add signer: %w", err)
 	}
 	for _, c := range opts.CertChain {
 		sd.AddCertificate(c)
 	}
 	sd.Detach()
-	signed, err := sd.Finish()
+	blob, err := sd.Finish()
 	if err != nil {
 		return nil, fmt.Errorf("sign: PKCS#7 finish: %w", err)
 	}
-
-	// Hex-encode the PKCS#7 blob and patch it into the
-	// placeholder slot.
-	signedHex := hex.EncodeToString(signed)
-	if len(signedHex) > placeholderSize*2 {
-		return nil, fmt.Errorf(
-			"sign: PKCS#7 blob (%d hex chars) exceeds %d-byte placeholder — increase placeholderSize",
-			len(signedHex), placeholderSize)
+	if len(blob) > reserved {
+		return nil, fmt.Errorf("sign: PKCS#7 blob (%d bytes) exceeds the %d bytes reserved", len(blob), reserved)
 	}
-	// Pad with zeros on the right to fill the full placeholder
-	// span so ByteRange offsets stay valid.
-	padding := strings.Repeat("0", placeholderSize*2-len(signedHex))
-	out := []byte(strings.Replace(string(pdfWithPlaceholder), placeholderHex, signedHex+padding, 1))
-	if len(out) != len(pdfWithPlaceholder) {
-		return nil, errors.New("sign: placeholder substitution changed file length — ByteRange would be wrong")
-	}
-	return out, nil
+	// The zeros left after the blob are valid padding.
+	hex.Encode(p.pdf[p.contents:], blob)
+	return p.pdf, nil
 }
-
-// _ asserts that crypto.Hasher is satisfied — PKCS#7 internals
-// reach for it. Compile-time guard so future Go releases that
-// rename the interface break the build instead of silently
-// changing behaviour.
-var _ crypto.Hash = crypto.SHA256

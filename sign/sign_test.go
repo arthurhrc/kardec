@@ -2,14 +2,23 @@ package sign
 
 import (
 	"bytes"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
+	"errors"
 	"math/big"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	pkcs7 "github.com/digitorus/pkcs7"
 
 	"github.com/arthurhrc/kardec"
 	"github.com/arthurhrc/kardec/render"
@@ -136,55 +145,148 @@ func TestApplyRejectsNonPDFInput(t *testing.T) {
 	}
 }
 
-func TestSignedPDFByteRangeCoversWholeFileMinusContents(t *testing.T) {
-	pdf := renderSamplePDF(t)
+// verifySignature checks the n-th signature cryptographically, the way
+// a PDF reader does: rebuild the covered bytes from /ByteRange, hash
+// them and validate the PKCS#7 blob against the result. It returns the
+// number of bytes from the start of the file the signature spans.
+func verifySignature(t *testing.T, signed []byte, n int) int {
+	t.Helper()
+	all := regexp.MustCompile(`/ByteRange \[(\d+) (\d+) (\d+) (\d+)\] /Contents <`).FindAllSubmatch(signed, -1)
+	if n >= len(all) {
+		t.Fatalf("signature %d not found (have %d)", n, len(all))
+	}
+	var br [4]int
+	for i := range br {
+		br[i], _ = strconv.Atoi(string(all[n][i+1]))
+	}
+	gap := signed[br[1]:br[2]]
+	if br[0] != 0 || gap[0] != '<' || gap[len(gap)-1] != '>' {
+		t.Fatalf("ByteRange %v must exclude exactly the <...> of /Contents", br)
+	}
+	blob, err := hex.DecodeString(string(gap[1 : len(gap)-1]))
+	if err != nil {
+		t.Fatalf("decode /Contents: %v", err)
+	}
+	p7, err := pkcs7.Parse(blob)
+	if err != nil {
+		t.Fatalf("parse PKCS#7: %v", err)
+	}
+	p7.Content = append(append([]byte(nil), signed[:br[1]]...), signed[br[2]:br[2]+br[3]]...)
+	if err := p7.Verify(); err != nil {
+		t.Fatalf("signature %d does not verify: %v", n, err)
+	}
+	return br[2] + br[3]
+}
+
+func TestSignatureVerifies(t *testing.T) {
 	priv, cert := generateTestKey(t)
-	signed, err := Apply(pdf, Options{
-		PrivateKey:  priv,
-		Certificate: cert,
-		SignerName:  "test",
-	})
+	signed, err := Apply(renderSamplePDF(t), Options{PrivateKey: priv, Certificate: cert, SignerName: "test"})
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	// Find the /ByteRange entry — it's emitted as
-	// `/ByteRange [DDDDDDDDDD DDDDDDDDDD DDDDDDDDDD DDDDDDDDDD]`
-	// with ten-decimal-digit slots.
-	idx := bytes.Index(signed, []byte("/ByteRange ["))
-	if idx < 0 {
-		t.Fatalf("/ByteRange not found")
+	if end := verifySignature(t, signed, 0); end != len(signed) {
+		t.Errorf("signature covers %d of %d bytes", end, len(signed))
 	}
-	end := bytes.Index(signed[idx:], []byte("]"))
-	if end < 0 {
-		t.Fatalf("/ByteRange not closed")
+}
+
+func TestSecondSignatureKeepsTheFirstValid(t *testing.T) {
+	priv, cert := generateTestKey(t)
+	opts := Options{PrivateKey: priv, Certificate: cert}
+	once, err := Apply(renderSamplePDF(t), opts)
+	if err != nil {
+		t.Fatalf("first Apply: %v", err)
 	}
-	parts := strings.Fields(string(signed[idx+len("/ByteRange [") : idx+end]))
-	if len(parts) != 4 {
-		t.Fatalf("/ByteRange expected 4 numbers, got %d: %v", len(parts), parts)
+	twice, err := Apply(once, opts)
+	if err != nil {
+		t.Fatalf("second Apply: %v", err)
 	}
-	// br[0]+br[1]+br[2]+br[3] should equal the PDF length only
-	// if br[2] points right at /Contents > closer and br[1]
-	// ends right at /Contents <. Verify the boundary: the byte
-	// before signed[br[1]] should be `<`.
-	br := make([]int, 4)
-	for i, p := range parts {
-		n := 0
-		for _, c := range p {
-			n = n*10 + int(c-'0')
+	if end := verifySignature(t, twice, 0); end != len(once) {
+		t.Errorf("first signature covers %d bytes, want %d", end, len(once))
+	}
+	if end := verifySignature(t, twice, 1); end != len(twice) {
+		t.Errorf("second signature covers %d bytes, want %d", end, len(twice))
+	}
+	f, err := parsePDF(twice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, _ := dictRef(f.trailer, "Root")
+	catalog, _ := f.object(root)
+	formID, _ := dictRef(catalog, "AcroForm")
+	form, _ := f.object(formID)
+	if got := strings.Count(form, " R"); got != 2 {
+		t.Errorf("AcroForm lists %d fields, want 2: %s", got, form)
+	}
+}
+
+func TestSignerWorksWithoutExposingKey(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := x509.Certificate{SerialNumber: big.NewInt(7), NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Hide the concrete type, as an HSM client would.
+	signed, err := Apply(renderSamplePDF(t), Options{Signer: struct{ crypto.Signer }{key}, Certificate: cert})
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	verifySignature(t, signed, 0)
+}
+
+func TestApplyRejectsEncryptedInput(t *testing.T) {
+	doc := kardec.New(kardec.PageA4, kardec.MarginsNormal).
+		SetEncryption(kardec.EncryptionOptions{UserPassword: "u"}).
+		Heading(1, kardec.Text("secret"))
+	in, err := render.Bytes(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	priv, cert := generateTestKey(t)
+	if _, err := Apply(in, Options{PrivateKey: priv, Certificate: cert}); !errors.Is(err, ErrEncrypted) {
+		t.Errorf("err = %v, want ErrEncrypted", err)
+	}
+}
+
+func TestApplyRejectsMismatchedCertificate(t *testing.T) {
+	priv, _ := generateTestKey(t)
+	_, cert := generateTestKey(t)
+	if _, err := Apply(renderSamplePDF(t), Options{PrivateKey: priv, Certificate: cert}); err == nil {
+		t.Error("a certificate for another key should be rejected")
+	}
+}
+
+func TestApplyDoesNotPanicOnBrokenInput(t *testing.T) {
+	priv, cert := generateTestKey(t)
+	valid := renderSamplePDF(t)
+	for _, in := range [][]byte{nil, []byte("%PDF"), []byte("%PDF-1.7\n"), valid[:len(valid)/2], valid[:len(valid)-20]} {
+		if _, err := Apply(in, Options{PrivateKey: priv, Certificate: cert}); err == nil {
+			t.Errorf("Apply accepted %d bytes of broken input", len(in))
 		}
-		br[i] = n
 	}
-	if br[0] != 0 {
-		t.Errorf("ByteRange[0] = %d, want 0", br[0])
+}
+
+func TestSignatureMetadataIsUnicodeAndTrailerSurvives(t *testing.T) {
+	priv, cert := generateTestKey(t)
+	signed, err := Apply(renderSamplePDF(t), Options{PrivateKey: priv, Certificate: cert, Location: "São"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if br[1] <= 0 || br[1] >= len(signed) {
-		t.Errorf("ByteRange[1] = %d out of bounds (len %d)", br[1], len(signed))
+	if !bytes.Contains(signed, []byte("/Location <FEFF005300E3006F>")) {
+		t.Error("/Location should be UTF-16BE")
 	}
-	if br[2] <= br[1] {
-		t.Errorf("ByteRange[2] = %d should be > ByteRange[1] = %d", br[2], br[1])
+	f, err := parsePDF(signed)
+	if err != nil {
+		t.Fatal(err)
 	}
-	total := br[2] + br[3]
-	if total != len(signed) {
-		t.Errorf("ByteRange[2]+ByteRange[3] = %d, file length = %d", total, len(signed))
+	if !strings.Contains(f.trailer, "/Info") {
+		t.Errorf("trailer lost /Info: %s", f.trailer)
 	}
 }
